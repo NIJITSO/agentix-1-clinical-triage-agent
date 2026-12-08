@@ -8,6 +8,7 @@
 > `Agentix_1` (`EmergencyTriageAgent`) is a **clinical decision-support prototype**. It does **not** independently diagnose patients, prescribe treatments, or finalize real-world triage priorities. All protocols in `knowledge_base/` are synthetic/educational prototype references, and every assessment requires explicit validation by an authorized healthcare professional.
 
 > **Full Guides:**  
+> - **[Full Project Report (Status, Tests, Requirements & Recommendations)](docs/PROJECT_REPORT.md)** — complete summary of what was built, observed test/verification results, and next steps.  
 > - **[Business Intelligence, User Guide & All 8 Use Cases](docs/USER_AND_BUSINESS_GUIDE.md)** — roles, UI walkthrough, and concrete clinical scenarios.  
 > - **[Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)** — implementation details, trigger logic, and input/output examples for every tool.  
 > - **[Production & Real-World Readiness Roadmap](docs/PRODUCTION_ROADMAP.md)** — security, PostgreSQL checkpoints, FHIR/PACS interoperability, ML validation, and regulatory rollout plan.
@@ -15,21 +16,22 @@
 ---
 
 ## Table of Contents
-1. [Business Intelligence, User Guide & Use Cases (Separate Page)](docs/USER_AND_BUSINESS_GUIDE.md)
-2. [Specialized Tools Reference `TOOL_01`–`TOOL_08` (Separate Page)](docs/TOOLS_REFERENCE.md)
-3. [Production & Real-World Readiness Roadmap (Separate Page)](docs/PRODUCTION_ROADMAP.md)
-4. [What Problem Does Agentix_1 Solve?](#what-problem-does-agentix_1-solve)
-4. [Why an Agentic AI System (Not Just a Chatbot or Classifier)?](#why-an-agentic-ai-system-not-just-a-chatbot-or-classifier)
-5. [System Architecture](#system-architecture)
-6. [Workflow & Conditional Execution](#workflow--conditional-execution)
-7. [The 8 Specialized Tools (`TOOL_01`–`TOOL_08`)](#the-8-specialized-tools-tool_01tool_08)
-8. [Walkthrough: Example Scenario `P001`](#walkthrough-example-scenario-p001)
-9. [Safety Controls & Clinical Guardrails](#safety-controls--clinical-guardrails)
-10. [Human-in-the-Loop (HITL) Validation](#human-in-the-loop-hitl-validation)
-11. [Project Structure](#project-structure)
-12. [API Endpoints](#api-endpoints)
-13. [Getting Started (Local Setup)](#getting-started-local-setup)
-14. [Running Tests & Frontend Build](#running-tests--frontend-build)
+1. [Full Project Report (Separate Page)](docs/PROJECT_REPORT.md)
+2. [Business Intelligence, User Guide & Use Cases (Separate Page)](docs/USER_AND_BUSINESS_GUIDE.md)
+3. [Specialized Tools Reference `TOOL_01`–`TOOL_08` (Separate Page)](docs/TOOLS_REFERENCE.md)
+4. [Production & Real-World Readiness Roadmap (Separate Page)](docs/PRODUCTION_ROADMAP.md)
+5. [What Problem Does Agentix_1 Solve?](#what-problem-does-agentix_1-solve)
+6. [Why an Agentic AI System (Not Just a Chatbot or Classifier)?](#why-an-agentic-ai-system-not-just-a-chatbot-or-classifier)
+7. [System Architecture](#system-architecture)
+8. [Workflow & Conditional Execution](#workflow--conditional-execution)
+9. [The 8 Specialized Tools (`TOOL_01`–`TOOL_08`)](#the-8-specialized-tools-tool_01tool_08)
+10. [Walkthrough: Example Scenario `P001`](#walkthrough-example-scenario-p001)
+11. [Safety Controls & Clinical Guardrails](#safety-controls--clinical-guardrails)
+12. [Human-in-the-Loop (HITL) Validation](#human-in-the-loop-hitl-validation)
+13. [Project Structure](#project-structure)
+14. [API Endpoints](#api-endpoints)
+15. [Getting Started (Local Setup)](#getting-started-local-setup)
+16. [Running Tests & Frontend Build](#running-tests--frontend-build)
 
 ---
 

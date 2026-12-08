@@ -1,6 +1,6 @@
 # Agentix_1 — Production & Real-World Readiness Roadmap
 
-[← Back to Main README](../README.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Tools Reference](TOOLS_REFERENCE.md)
+[← Back to Main README](../README.md) | [Full Project Report](PROJECT_REPORT.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Tools Reference](TOOLS_REFERENCE.md)
 
 > **Current Status:** `Agentix_1` (`EmergencyTriageAgent`) is a **working prototype MVP** suitable for architectural demonstrations, synthetic testing, and academic/engineering evaluation. It is **not yet certified or hardened for live clinical care**. This document details every technical, clinical, interoperability, and regulatory requirement to reach real-world Emergency Department deployment.
 
