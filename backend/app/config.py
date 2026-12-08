@@ -1,0 +1,49 @@
+"""Application configuration for Agentix_1."""
+
+from pathlib import Path
+from typing import Literal
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Runtime settings loaded from environment variables or defaults."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="AGENTIX_",
+        env_file=".env",
+        extra="ignore",
+    )
+
+    app_name: str = "Agentix_1 Emergency Triage Clinical Decision Support"
+    app_version: str = "0.1.0-prototype"
+    prototype_disclaimer: str = (
+        "CLINICAL DECISION-SUPPORT PROTOTYPE ONLY. "
+        "Does not replace qualified clinical judgment or establish an autonomous diagnosis or triage priority."
+    )
+
+    # Database (SQLite local dev default; PostgreSQL URL supported for production)
+    database_url: str = f"sqlite+aiosqlite:///{(PROJECT_ROOT / 'backend' / 'agentix.db').as_posix()}"
+
+    # LLM configuration
+    llm_provider: Literal["auto", "openai", "gemini", "ollama", "deterministic"] = "auto"
+    llm_model: str = "gpt-4o-mini"
+    openai_api_key: str | None = None
+    openai_base_url: str | None = None
+    gemini_api_key: str | None = None
+    ollama_base_url: str = "http://localhost:11434/v1"
+
+    # Knowledge base paths
+    knowledge_base_dir: Path = PROJECT_ROOT / "knowledge_base"
+
+    # Orchestrator limits
+    max_orchestrator_iterations: int = 12
+    enable_optional_imaging_tool: bool = True
+
+    # RBAC / Security
+    require_auth_headers: bool = False
+
+
+settings = Settings()

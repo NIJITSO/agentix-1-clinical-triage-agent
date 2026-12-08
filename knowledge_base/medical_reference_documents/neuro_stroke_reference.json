@@ -1,0 +1,17 @@
+{
+  "document_id": "REF_NEURO_004",
+  "title": "Acute Neurological Deficit and Stroke Warning Reference (Prototype Reference)",
+  "category": "medical_reference_documents",
+  "approval_status": "reference_guideline",
+  "version": "1.0-synthetic",
+  "effective_date": "2026-01-15",
+  "source_note": "Synthetic reference document for emergency triage demonstration.",
+  "criteria": [
+    "Sudden focal weakness, facial droop, slurred speech, severe sudden headache, or acute confusion requires immediate neurological evaluation.",
+    "Document time of symptom onset ('last known well') when available."
+  ],
+  "passages": [
+    "Acute focal neurological symptoms or sudden severe headache represent time-sensitive emergencies requiring immediate clinical escalation.",
+    "If symptom onset time is missing in neurological presentations, mark symptom duration as high-priority missing information."
+  ]
+}

@@ -1,0 +1,62 @@
+"""LangGraph TriageState schema with provenance, tracing, and HITL state."""
+
+from datetime import datetime
+from operator import add
+from typing import Annotated, Any, Optional
+from typing_extensions import TypedDict
+
+from app.models.triage import SafetyStatus, ToolExecutionRecord, ValidationStatus
+
+
+def _keep_latest(existing: Any, new: Any) -> Any:
+    return new
+
+
+class TriageState(TypedDict):
+    # Encounter metadata
+    patient_id: str
+    encounter_id: str
+    encounter_started_at: datetime
+    source: str
+    submitted_by_role: str
+
+    # Raw multimodal inputs
+    age: Optional[int]
+    sex: Optional[str]
+    raw_patient_description: Optional[str]
+    raw_clinical_notes: Optional[str]
+    raw_medical_history: Optional[str]
+    reported_symptoms: list[str]
+    raw_vital_signs: dict[str, Any]
+    image_references: list[dict[str, Any]]
+
+    # Tool outputs
+    patient_record: Optional[dict[str, Any]]
+    extracted_nlp: Optional[dict[str, Any]]
+    vital_signs_analysis: Optional[dict[str, Any]]
+    image_analysis: Optional[dict[str, Any]]
+    retrieved_protocols: Optional[dict[str, Any]]
+    risk_assessment: Optional[dict[str, Any]]
+
+    # Cross-cutting clinical tracking
+    missing_information: list[str]
+    warning_signs: Annotated[list[str], add]
+    conflicting_findings: Annotated[list[str], add]
+    safety_status: SafetyStatus
+    escalation_triggered: bool
+    escalation_records: Annotated[list[dict[str, Any]], add]
+
+    # Orchestration & planning
+    execution_plan: Annotated[list[str], add]
+    next_action: Optional[str]
+    iteration_count: int
+    max_iterations: int
+
+    # Report & HITL
+    triage_report: Optional[dict[str, Any]]
+    validation_status: ValidationStatus
+    human_decision: Optional[dict[str, Any]]
+
+    # Observability & error handling
+    tool_trace: Annotated[list[ToolExecutionRecord], add]
+    errors: Annotated[list[str], add]

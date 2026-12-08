@@ -1,0 +1,15 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+langgraph>=0.2.50
+langchain-core>=0.3.20
+sqlalchemy[asyncio]>=2.0.36
+aiosqlite>=0.20.0
+jinja2>=3.1.4
+numpy>=2.1.0
+scikit-learn>=1.6.0
+httpx>=0.28.0
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
+python-multipart>=0.0.18

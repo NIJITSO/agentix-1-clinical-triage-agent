@@ -1,0 +1,21 @@
+"""Pytest configuration ensuring backend app imports and isolated test DB."""
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = ROOT_DIR / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.database.connection import init_db
+from app.services.medical_protocol_service import protocol_service
+
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_test_environment():
+    asyncio.run(init_db())
+    protocol_service.load_protocols()

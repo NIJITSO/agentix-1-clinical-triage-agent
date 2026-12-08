@@ -1,0 +1,19 @@
+{
+  "document_id": "PROTO_CARDIO_001",
+  "title": "Acute Chest Pain and Suspected Acute Coronary Syndrome Triage Protocol (Prototype Reference)",
+  "category": "approved_triage_protocols",
+  "approval_status": "approved_protocol",
+  "version": "1.0-synthetic",
+  "effective_date": "2026-01-15",
+  "source_note": "Synthetic prototype protocol for emergency triage demonstration; must be replaced by institution-approved clinical guidelines before clinical deployment.",
+  "criteria": [
+    "Chest pain accompanied by dyspnea or shortness of breath requires immediate urgent clinical assessment.",
+    "Chest pain with tachycardia (heart rate > 100 bpm) or hypoxemia (SpO2 < 94%) elevates priority to immediate bedside evaluation.",
+    "Missing blood pressure or respiratory rate in a chest pain presentation must be flagged immediately for nurse acquisition without delaying physician notification."
+  ],
+  "passages": [
+    "Patients presenting with acute chest pain and difficulty breathing constitute a high-risk cardiopulmonary presentation requiring immediate clinical evaluation, continuous pulse oximetry, and rapid vital sign completion.",
+    "When oxygen saturation falls below 92% or heart rate exceeds 110 bpm in a patient aged 50 or older with chest discomfort, immediate escalation to emergency clinical staff is mandatory.",
+    "Incomplete hemodynamic data such as unrecorded blood pressure must never be assumed normal; staff should obtain full vital signs promptly."
+  ]
+}

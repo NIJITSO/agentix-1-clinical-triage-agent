@@ -1,0 +1,137 @@
+"""Domain models for triage tool contracts, tracing, and human validation."""
+
+from datetime import datetime
+from enum import Enum
+from typing import Any, Literal, Optional
+from pydantic import BaseModel, Field
+
+from app.models.patient import utc_now
+
+
+class ValidationStatus(str, Enum):
+    PENDING_HUMAN_REVIEW = "pending_human_review"
+    APPROVED = "approved"
+    MODIFIED = "modified"
+    REJECTED = "rejected"
+    ADDITIONAL_INFO_REQUESTED = "additional_info_requested"
+
+
+class SafetyStatus(str, Enum):
+    ROUTINE = "routine"
+    ELEVATED_ATTENTION = "elevated_attention"
+    URGENT_HUMAN_ASSESSMENT_REQUIRED = "urgent_human_assessment_required"
+
+
+class ToolExecutionRecord(BaseModel):
+    """Structured audit record for each tool call made by the orchestrator."""
+
+    tool_id: str
+    tool_name: str
+    status: Literal["success", "failed", "skipped"]
+    started_at: datetime
+    completed_at: datetime
+    input_summary: dict[str, Any] = Field(default_factory=dict)
+    output_summary: dict[str, Any] = Field(default_factory=dict)
+    error_message: Optional[str] = None
+
+
+class NLPExtractionOutput(BaseModel):
+    """TOOL_01 structured output."""
+
+    symptoms: list[str] = Field(default_factory=list)
+    negated_symptoms: list[str] = Field(default_factory=list)
+    anatomical_locations: list[str] = Field(default_factory=list)
+    medical_history: list[str] = Field(default_factory=list)
+    medications: list[str] = Field(default_factory=list)
+    allergies: list[str] = Field(default_factory=list)
+    symptom_duration: Optional[str] = None
+    warning_signs: list[str] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    uncertainty_markers: list[str] = Field(default_factory=list)
+    confidence: Optional[float] = None
+    extraction_method: str = "structured_hybrid"
+
+
+class VitalSignsAnalysisOutput(BaseModel):
+    """TOOL_02 structured output."""
+
+    validated_measurements: dict[str, Any] = Field(default_factory=dict)
+    missing_measurements: list[str] = Field(default_factory=list)
+    invalid_measurements: list[str] = Field(default_factory=list)
+    abnormal_findings: list[str] = Field(default_factory=list)
+    safety_alerts: list[str] = Field(default_factory=list)
+    analysis_status: Literal["completed", "partial", "failed"] = "completed"
+
+
+class MedicalImageAnalysisOutput(BaseModel):
+    """TOOL_03 optional structured output."""
+
+    image_type: Optional[str] = None
+    candidate_findings: list[str] = Field(default_factory=list)
+    model_confidence: Optional[float] = None
+    limitations: list[str] = Field(default_factory=list)
+    analysis_status: Literal["completed", "skipped", "failed"] = "completed"
+    preliminary_notice: str = (
+        "Image findings are preliminary and must be interpreted by qualified medical professionals."
+    )
+
+
+class RetrievedProtocol(BaseModel):
+    """Metadata and passage for an approved clinical protocol document."""
+
+    document_id: str
+    title: str
+    category: str
+    approval_status: Literal["approved_protocol", "reference_guideline"]
+    version: str
+    effective_date: str
+    passage: str
+    relevance_score: float
+
+
+class KnowledgeRetrievalOutput(BaseModel):
+    """TOOL_04 structured output."""
+
+    retrieved_documents: list[RetrievedProtocol] = Field(default_factory=list)
+    relevant_passages: list[str] = Field(default_factory=list)
+    protocol_references: list[str] = Field(default_factory=list)
+    retrieval_confidence: Optional[float] = None
+
+
+class RiskAssessmentOutput(BaseModel):
+    """TOOL_05 structured output."""
+
+    identified_risk_factors: list[str] = Field(default_factory=list)
+    critical_alerts: list[str] = Field(default_factory=list)
+    supporting_evidence: list[str] = Field(default_factory=list)
+    insufficient_evidence_flags: list[str] = Field(default_factory=list)
+    proposed_acuity_band: str = "requires_professional_assessment"
+    risk_score: Optional[float] = None
+    assessment: Literal["requires_professional_review"] = "requires_professional_review"
+    model_version: str = "hybrid-rules-lr-v1"
+    rule_set_version: str = "ed-redflags-v1.0"
+
+
+class EscalationOutput(BaseModel):
+    """TOOL_08 structured output."""
+
+    alert_id: str
+    alert_type: str
+    severity: Literal["CRITICAL", "HIGH", "MODERATE"]
+    evidence: list[str] = Field(default_factory=list)
+    recipient_role: str = "authorized_clinical_staff"
+    notification_status: Literal["dispatched", "pending", "failed"] = "dispatched"
+    timestamp: datetime = Field(default_factory=utc_now)
+    audit_reference: str
+
+
+class HumanValidationAction(BaseModel):
+    """Clinician review submission for HITL checkpoint."""
+
+    action: Literal["Approve", "Modify", "Reject", "Request_additional_information"]
+    reviewer_id: str = Field(..., min_length=1)
+    reviewer_role: str = Field(default="emergency_physician")
+    modified_priority: Optional[str] = None
+    additional_notes: Optional[str] = None
+    additional_vital_signs: Optional[dict[str, Any]] = None
+    decided_at: datetime = Field(default_factory=utc_now)

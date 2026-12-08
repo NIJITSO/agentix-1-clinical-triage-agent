@@ -1,0 +1,1 @@
+"""EmergencyTriageAgent LangGraph orchestration package."""

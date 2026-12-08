@@ -1,0 +1,108 @@
+export type SafetyStatus =
+  | 'routine'
+  | 'elevated_attention'
+  | 'urgent_human_assessment_required';
+
+export type ValidationStatus =
+  | 'pending_human_review'
+  | 'approved'
+  | 'modified'
+  | 'rejected'
+  | 'additional_info_requested';
+
+export interface VitalSignsInput {
+  age: number | null;
+  heart_rate: number | null;
+  blood_pressure_systolic: number | null;
+  blood_pressure_diastolic: number | null;
+  oxygen_saturation: number | null;
+  body_temperature: number | null;
+  respiratory_rate: number | null;
+  other_measurements?: Record<string, unknown>;
+}
+
+export interface PatientIntakePayload {
+  patient_id: string;
+  age: number | null;
+  sex: 'F' | 'M' | 'Other' | 'Unknown' | null;
+  patient_description: string;
+  clinical_notes: string;
+  medical_history: string;
+  reported_symptoms: string[];
+  vital_signs: VitalSignsInput;
+  image_references: Array<{
+    image_path: string;
+    image_type: 'X-ray' | 'CT' | 'MRI' | 'Other';
+    clinical_context?: string;
+  }>;
+}
+
+export interface ToolExecutionRecord {
+  tool_id: string;
+  tool_name: string;
+  status: 'success' | 'failed' | 'skipped';
+  started_at: string;
+  completed_at: string;
+  input_summary: Record<string, unknown>;
+  output_summary: Record<string, unknown>;
+  error_message?: string | null;
+}
+
+export interface ClinicalTriageReport {
+  report_id: string;
+  patient_id: string;
+  encounter_id: string;
+  generated_at: string;
+  prototype_notice: string;
+  patient_summary: string;
+  symptoms: string[];
+  clinical_observations: string[];
+  warning_signs: string[];
+  missing_information: string[];
+  conflicting_findings: string[];
+  supporting_protocols: string[];
+  image_findings_summary: string[];
+  safety_status: SafetyStatus;
+  proposed_priority: string;
+  explanation: string;
+  tool_failures: string[];
+  validation_status: ValidationStatus;
+  reviewer_decision?: Record<string, unknown> | null;
+}
+
+export interface EscalationAlert {
+  alert_id: string;
+  patient_id: string;
+  encounter_id: string;
+  alert_type: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MODERATE';
+  evidence: string[];
+  recipient_role: string;
+  notification_status: string;
+  timestamp: string;
+  audit_reference: string;
+}
+
+export interface TriageEncounterResult {
+  encounter_id: string;
+  patient_id: string;
+  safety_status: SafetyStatus;
+  validation_status: ValidationStatus;
+  escalation_triggered: boolean;
+  escalation_records: EscalationAlert[];
+  execution_plan: string[];
+  tool_trace: ToolExecutionRecord[];
+  triage_report: ClinicalTriageReport | null;
+  errors: string[];
+  human_decision?: Record<string, unknown> | null;
+  updated_at?: string;
+}
+
+export interface HumanValidationPayload {
+  action: 'Approve' | 'Modify' | 'Reject' | 'Request_additional_information';
+  reviewer_id: string;
+  reviewer_role: string;
+  modified_priority?: string;
+  additional_notes?: string;
+  additional_vital_signs?: Record<string, number | null>;
+}

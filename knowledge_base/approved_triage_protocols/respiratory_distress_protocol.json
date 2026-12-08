@@ -1,0 +1,18 @@
+{
+  "document_id": "PROTO_RESP_002",
+  "title": "Acute Respiratory Distress and Hypoxemia Triage Protocol (Prototype Reference)",
+  "category": "approved_triage_protocols",
+  "approval_status": "approved_protocol",
+  "version": "1.0-synthetic",
+  "effective_date": "2026-01-15",
+  "source_note": "Synthetic prototype protocol for emergency triage demonstration.",
+  "criteria": [
+    "Oxygen saturation (SpO2) <= 92% indicates potential hypoxemia and triggers urgent clinical assessment.",
+    "Respiratory rate > 24 breaths/min or < 10 breaths/min indicates abnormal respiratory status.",
+    "Difficulty breathing combined with altered mental status or cyanosis requires immediate resuscitation bay evaluation."
+  ],
+  "passages": [
+    "Hypoxemia defined as SpO2 below 92% on room air requires rapid oxygen assessment and immediate notification of the responsible emergency clinician.",
+    "Missing respiratory rate documentation in dyspneic patients should be highlighted in the triage summary as critical missing information."
+  ]
+}

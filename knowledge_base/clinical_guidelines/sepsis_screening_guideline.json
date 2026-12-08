@@ -1,0 +1,17 @@
+{
+  "document_id": "PROTO_SEPSIS_003",
+  "title": "Fever, Suspected Infection, and Sepsis Screening Protocol (Prototype Reference)",
+  "category": "clinical_guidelines",
+  "approval_status": "approved_protocol",
+  "version": "1.0-synthetic",
+  "effective_date": "2026-01-15",
+  "source_note": "Synthetic prototype protocol for emergency triage demonstration.",
+  "criteria": [
+    "Temperature >= 38.3 C or <= 36.0 C combined with tachycardia (HR > 90 bpm) or tachypnea (RR > 20/min) warrants sepsis screening.",
+    "Systolic blood pressure < 90 mmHg with suspected infection requires immediate sepsis escalation."
+  ],
+  "passages": [
+    "Early recognition of sepsis relies on identifying systemic inflammatory vital sign abnormalities alongside infectious symptoms.",
+    "Hypotension (systolic BP < 90 mmHg) in the presence of fever or confusion requires immediate clinician evaluation."
+  ]
+}
