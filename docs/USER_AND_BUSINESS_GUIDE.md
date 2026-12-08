@@ -1,6 +1,6 @@
 # Agentix_1 — Business Intelligence, User Guide & Use Cases
 
-[← Back to Main README](../README.md)
+[← Back to Main README](../README.md) | [Tools Reference (`TOOL_01`–`TOOL_08`) →](TOOLS_REFERENCE.md)
 
 > **Clinical Safety & Prototype Notice:**  
 > `Agentix_1` (`EmergencyTriageAgent`) is a **clinical decision-support prototype** developed by **Mohamed Nafii** and **Badr Martaj**. It supports emergency department workflows under mandatory clinician oversight and never replaces qualified medical judgment.
