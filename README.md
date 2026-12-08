@@ -9,14 +9,16 @@
 
 > **Full Guides:**  
 > - **[Business Intelligence, User Guide & All 8 Use Cases](docs/USER_AND_BUSINESS_GUIDE.md)** — roles, UI walkthrough, and concrete clinical scenarios.  
-> - **[Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)** — implementation details, trigger logic, and input/output examples for every tool.
+> - **[Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)** — implementation details, trigger logic, and input/output examples for every tool.  
+> - **[Production & Real-World Readiness Roadmap](docs/PRODUCTION_ROADMAP.md)** — security, PostgreSQL checkpoints, FHIR/PACS interoperability, ML validation, and regulatory rollout plan.
 
 ---
 
 ## Table of Contents
 1. [Business Intelligence, User Guide & Use Cases (Separate Page)](docs/USER_AND_BUSINESS_GUIDE.md)
 2. [Specialized Tools Reference `TOOL_01`–`TOOL_08` (Separate Page)](docs/TOOLS_REFERENCE.md)
-3. [What Problem Does Agentix_1 Solve?](#what-problem-does-agentix_1-solve)
+3. [Production & Real-World Readiness Roadmap (Separate Page)](docs/PRODUCTION_ROADMAP.md)
+4. [What Problem Does Agentix_1 Solve?](#what-problem-does-agentix_1-solve)
 4. [Why an Agentic AI System (Not Just a Chatbot or Classifier)?](#why-an-agentic-ai-system-not-just-a-chatbot-or-classifier)
 5. [System Architecture](#system-architecture)
 6. [Workflow & Conditional Execution](#workflow--conditional-execution)

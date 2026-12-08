@@ -1,6 +1,6 @@
 # Agentix_1 — Specialized Tools Reference (`TOOL_01`–`TOOL_08`)
 
-[← Back to Main README](../README.md) | [Business Intelligence, User Guide & Use Cases →](USER_AND_BUSINESS_GUIDE.md)
+[← Back to Main README](../README.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Production Roadmap →](PRODUCTION_ROADMAP.md)
 
 ---
 
