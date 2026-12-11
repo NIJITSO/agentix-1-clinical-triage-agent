@@ -6,15 +6,15 @@ from typing import Optional
 
 from app.config import settings
 from app.models.triage import RetrievedProtocol
-from app.services.embedding_service import IndexedChunk, LocalEmbeddingIndex
+from app.services.embedding_service import HybridBiomedicalRetriever, IndexedChunk
 
 
 class MedicalProtocolService:
-    """Loads protocol JSON documents and serves grounded RAG queries."""
+    """Loads protocol JSON documents and serves grounded hybrid RAG queries."""
 
     def __init__(self, knowledge_base_dir: Optional[Path] = None) -> None:
         self.knowledge_base_dir = knowledge_base_dir or settings.knowledge_base_dir
-        self._index = LocalEmbeddingIndex()
+        self._index = HybridBiomedicalRetriever()
         self._loaded = False
 
     def load_protocols(self) -> int:

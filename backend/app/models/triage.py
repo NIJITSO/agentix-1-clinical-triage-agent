@@ -113,6 +113,7 @@ class KnowledgeRetrievalOutput(BaseModel):
     relevant_passages: list[str] = Field(default_factory=list)
     protocol_references: list[str] = Field(default_factory=list)
     retrieval_confidence: Optional[float] = None
+    retrieval_method: str = "hybrid_bm25_biomedical_embeddings"
 
 
 class RiskAssessmentOutput(BaseModel):

@@ -375,7 +375,11 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
                     started_at=started,
                     completed_at=completed,
                     input_summary={"question": question, "symptoms": symptoms},
-                    output_summary={"protocol_references": out.protocol_references, "confidence": out.retrieval_confidence},
+                    output_summary={
+                        "protocol_references": out.protocol_references,
+                        "confidence": out.retrieval_confidence,
+                        "retrieval_method": out.retrieval_method,
+                    },
                 )
             ],
         }
