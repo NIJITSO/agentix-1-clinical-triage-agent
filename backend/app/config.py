@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # Orchestrator limits
     max_orchestrator_iterations: int = 12
     enable_optional_imaging_tool: bool = True
+    enable_clinical_bert: bool = False
+    clinical_bert_model: str = "samrawal/bert-base-uncased_clinical-ner"
 
     # RBAC / Security
     require_auth_headers: bool = False

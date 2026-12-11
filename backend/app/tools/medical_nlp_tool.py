@@ -1,4 +1,4 @@
-"""TOOL_01: Medical NLP Extractor with Clinical NER & Terminology Normalization."""
+"""TOOL_01: Medical NLP Extractor (Clinical NER, Negation, Temporal Status, SNOMED/ICD-10/RxNorm, Confidence Review)."""
 
 import re
 from typing import Optional
@@ -7,6 +7,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from app.models.triage import NLPExtractionOutput, NormalizedClinicalEntity
+from app.services.clinical_bert_service import clinical_bert_service
 from app.services.clinical_terminology_service import (
     extract_normalized_entities,
     normalize_llm_term,
@@ -19,6 +20,36 @@ class MedicalNLPInput(BaseModel):
     patient_description: Optional[str] = Field(default=None, description="Patient narrative symptoms")
     clinical_notes: Optional[str] = Field(default=None, description="Triage nurse or clinician notes")
     medical_history: Optional[str] = Field(default=None, description="Stated past medical history")
+
+
+def _compute_confidence_and_review(
+    *,
+    entities: list[NormalizedClinicalEntity],
+    uncertainty_markers: list[str],
+    has_text: bool,
+) -> tuple[float, bool, list[str]]:
+    if not has_text:
+        return 0.0, False, []
+    if not entities:
+        return 0.45, True, ["No structured clinical entities recognized in provided narrative"]
+
+    avg_conf = sum(e.confidence for e in entities) / len(entities)
+    reasons: list[str] = []
+
+    uncertain_ents = [e.canonical_term for e in entities if e.uncertain]
+    if uncertain_ents or uncertainty_markers:
+        reasons.append(
+            f"Uncertain clinical phrasing detected ({', '.join(dict.fromkeys(uncertain_ents + uncertainty_markers))})"
+        )
+
+    unmapped = [e.surface_text for e in entities if e.terminology_system == "UNMAPPED"]
+    if unmapped:
+        reasons.append(f"Unmapped terminology expressions requiring review ({', '.join(unmapped)})")
+
+    if avg_conf < 0.75 and not reasons:
+        reasons.append(f"Low entity extraction confidence ({avg_conf:.2f} < 0.75)")
+
+    return round(avg_conf, 4), bool(reasons), reasons
 
 
 def _extract_rule_based(
@@ -36,9 +67,17 @@ def _extract_rule_based(
 
     entities, warning_signs_set = extract_normalized_entities(full_text)
 
+    # Historical conditions from medical_history field should always be marked historical
+    if history_text and not combined:
+        for ent in entities:
+            ent.temporal_status = "historical"
+
+    # Current symptoms exclude negated AND exclude historical-only symptoms
     symptoms = list(
         dict.fromkeys(
-            e.canonical_term for e in entities if e.entity_type == "SYMPTOM" and not e.negated
+            e.canonical_term
+            for e in entities
+            if e.entity_type == "SYMPTOM" and not e.negated and e.temporal_status != "historical"
         )
     )
     negated = list(
@@ -51,7 +90,10 @@ def _extract_rule_based(
     )
     history_items = list(
         dict.fromkeys(
-            e.canonical_term for e in entities if e.entity_type == "CONDITION" and not e.negated
+            e.canonical_term
+            for e in entities
+            if (e.entity_type == "CONDITION" and not e.negated)
+            or (e.entity_type == "SYMPTOM" and not e.negated and e.temporal_status == "historical")
         )
     )
     medications = list(
@@ -78,7 +120,9 @@ def _extract_rule_based(
             cleaned = item.strip()
             if cleaned and len(cleaned) < 40 and cleaned not in medications:
                 medications.append(cleaned)
-                entities.append(normalize_llm_term(cleaned, "MEDICATION"))
+                ent = normalize_llm_term(cleaned, "MEDICATION")
+                ent.confidence = 0.60 if ent.terminology_system == "UNMAPPED" else 0.85
+                entities.append(ent)
 
     allergy_match = re.search(r"allerg(?:y|ies|ic to|ique [àa]):?\s+([a-z0-9,\s-]+?)(?:\.|$)", full_text.lower())
     if allergy_match:
@@ -86,7 +130,9 @@ def _extract_rule_based(
             cleaned = item.strip()
             if cleaned and len(cleaned) < 40 and cleaned not in allergies:
                 allergies.append(cleaned)
-                entities.append(normalize_llm_term(cleaned, "ALLERGY"))
+                ent = normalize_llm_term(cleaned, "ALLERGY")
+                ent.confidence = 0.60 if ent.terminology_system == "UNMAPPED" else 0.85
+                entities.append(ent)
 
     uncertainty_markers = [
         marker
@@ -113,8 +159,11 @@ def _extract_rule_based(
     if not history_items and not history_text:
         missing_info.append("Past medical history")
 
-    terminology_codes = summarize_terminology_codes(entities)
-    confidence = 0.9 if symptoms else (0.5 if combined else 0.0)
+    confidence, requires_review, review_reasons = _compute_confidence_and_review(
+        entities=entities,
+        uncertainty_markers=uncertainty_markers,
+        has_text=bool(full_text),
+    )
 
     return NLPExtractionOutput(
         symptoms=symptoms,
@@ -128,26 +177,40 @@ def _extract_rule_based(
         missing_information=missing_info,
         uncertainty_markers=uncertainty_markers,
         normalized_entities=entities,
-        terminology_codes=terminology_codes,
+        terminology_codes=summarize_terminology_codes(entities),
         confidence=confidence,
-        extraction_method="clinical_ner_terminology_v1",
+        requires_human_review=requires_review,
+        review_reasons=review_reasons,
+        extraction_method="clinical_ner_terminology_v2",
     )
 
 
 async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractionOutput:
-    """Execute TOOL_01 combining bilingual Clinical NER + terminology normalization with optional LLM NER."""
+    """Execute TOOL_01 combining Clinical NER, negation/temporal detection, terminology normalization, and optional BioClinicalBERT/LLM."""
     baseline = _extract_rule_based(
         patient_description=input_data.patient_description,
         clinical_notes=input_data.clinical_notes,
         medical_history=input_data.medical_history,
     )
 
+    # Optional BioClinicalBERT token-classification enrichment (if enabled and transformers installed)
+    combined_text = " ".join(
+        part.strip()
+        for part in [
+            input_data.patient_description or "",
+            input_data.clinical_notes or "",
+            input_data.medical_history or "",
+        ]
+        if part and part.strip()
+    )
+    bert_entities = clinical_bert_service.extract_entities(combined_text)
+
     llm_data = await llm_service.extract_clinical_entities(
         patient_description=input_data.patient_description,
         clinical_notes=input_data.clinical_notes,
         medical_history=input_data.medical_history,
     )
-    if not llm_data:
+    if not llm_data and not bert_entities:
         return baseline
 
     merged_entities: list[NormalizedClinicalEntity] = list(baseline.normalized_entities)
@@ -155,15 +218,18 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
 
     def _merge_list(
         base_items: list[str],
-        llm_items: list[str],
+        extra_items: list[str],
         entity_type: str,
         negated: bool = False,
+        temporal_status: str = "current",
     ) -> list[str]:
         result = list(base_items)
-        for raw_item in llm_items:
+        for raw_item in extra_items:
             if not isinstance(raw_item, str) or not raw_item.strip():
                 continue
             norm = normalize_llm_term(raw_item, entity_type, negated=negated)  # type: ignore[arg-type]
+            norm.temporal_status = temporal_status  # type: ignore[assignment]
+            norm.confidence = 0.60 if norm.terminology_system == "UNMAPPED" else 0.88
             if norm.canonical_term not in result:
                 result.append(norm.canonical_term)
             key = (norm.canonical_term.lower(), norm.entity_type, norm.negated)
@@ -172,12 +238,41 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
                 merged_entities.append(norm)
         return result
 
+    llm_data = llm_data or {}
     merged_symptoms = _merge_list(baseline.symptoms, llm_data.get("symptoms", []), "SYMPTOM")
     merged_negated = _merge_list(baseline.negated_symptoms, llm_data.get("negated_symptoms", []), "SYMPTOM", negated=True)
-    merged_history = _merge_list(baseline.medical_history, llm_data.get("medical_history", []), "CONDITION")
+    merged_history = _merge_list(
+        baseline.medical_history,
+        llm_data.get("medical_history", []),
+        "CONDITION",
+        temporal_status="historical",
+    )
     merged_meds = _merge_list(baseline.medications, llm_data.get("medications", []), "MEDICATION")
     merged_allergies = _merge_list(baseline.allergies, llm_data.get("allergies", []), "ALLERGY")
     merged_locations = _merge_list(baseline.anatomical_locations, llm_data.get("anatomical_locations", []), "ANATOMY")
+
+    # Merge optional BioClinicalBERT problem/treatment spans
+    for b_ent in bert_entities:
+        grp = str(b_ent.get("entity_group", "")).upper()
+        word = str(b_ent.get("word", "")).strip()
+        if not word:
+            continue
+        mapped_type = "MEDICATION" if "TREAT" in grp or "DRUG" in grp else "SYMPTOM"
+        if mapped_type == "MEDICATION":
+            merged_meds = _merge_list(merged_meds, [word], "MEDICATION")
+        else:
+            merged_symptoms = _merge_list(merged_symptoms, [word], "SYMPTOM")
+
+    uncertainty_markers = list(
+        dict.fromkeys(baseline.uncertainty_markers + llm_data.get("uncertainty_markers", []))
+    )
+    confidence, requires_review, review_reasons = _compute_confidence_and_review(
+        entities=merged_entities,
+        uncertainty_markers=uncertainty_markers,
+        has_text=bool(combined_text),
+    )
+
+    method = "bioclinicalbert_hybrid_ner" if bert_entities else "hybrid_llm_ner_plus_terminology"
 
     return NLPExtractionOutput(
         symptoms=merged_symptoms,
@@ -189,13 +284,13 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
         symptom_duration=baseline.symptom_duration or llm_data.get("symptom_duration"),
         warning_signs=baseline.warning_signs,
         missing_information=baseline.missing_information,
-        uncertainty_markers=list(
-            dict.fromkeys(baseline.uncertainty_markers + llm_data.get("uncertainty_markers", []))
-        ),
+        uncertainty_markers=uncertainty_markers,
         normalized_entities=merged_entities,
         terminology_codes=summarize_terminology_codes(merged_entities),
-        confidence=0.94 if merged_symptoms else baseline.confidence,
-        extraction_method="hybrid_llm_ner_plus_terminology",
+        confidence=confidence,
+        requires_human_review=requires_review,
+        review_reasons=review_reasons,
+        extraction_method=method,
     )
 
 
@@ -205,7 +300,7 @@ async def medical_nlp_extractor_tool(
     clinical_notes: Optional[str] = None,
     medical_history: Optional[str] = None,
 ) -> dict:
-    """Extract structured symptoms, negations, history, medications, allergies, and standard SNOMED-CT/ICD-10/RxNorm codes."""
+    """Extract structured symptoms, negations, temporal history, medications, allergies, confidence flags, and SNOMED-CT/ICD-10/RxNorm codes."""
     result = await run_medical_nlp_extractor(
         MedicalNLPInput(
             patient_description=patient_description,

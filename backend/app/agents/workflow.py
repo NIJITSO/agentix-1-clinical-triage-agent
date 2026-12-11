@@ -199,6 +199,9 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
                         "warning_signs": out.warning_signs,
                         "terminology_codes": out.terminology_codes,
                         "normalized_entities_count": len(out.normalized_entities),
+                        "confidence": out.confidence,
+                        "requires_human_review": out.requires_human_review,
+                        "review_reasons": out.review_reasons,
                         "extraction_method": out.extraction_method,
                     },
                 )

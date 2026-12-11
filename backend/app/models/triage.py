@@ -45,7 +45,9 @@ class NormalizedClinicalEntity(BaseModel):
     concept_code: Optional[str] = None
     negated: bool = False
     uncertain: bool = False
+    temporal_status: Literal["current", "historical", "unknown"] = "current"
     severity: Optional[str] = None
+    confidence: float = 0.90
     start_char: Optional[int] = None
     end_char: Optional[int] = None
 
@@ -66,6 +68,8 @@ class NLPExtractionOutput(BaseModel):
     normalized_entities: list[NormalizedClinicalEntity] = Field(default_factory=list)
     terminology_codes: dict[str, list[str]] = Field(default_factory=dict)
     confidence: Optional[float] = None
+    requires_human_review: bool = False
+    review_reasons: list[str] = Field(default_factory=list)
     extraction_method: str = "structured_hybrid"
 
 

@@ -310,12 +310,23 @@ CLINICAL_CONCEPTS: tuple[ConceptEntry, ...] = (
 
 NEGATION_CUES = (
     r"\bno\b",
+    r"\bnot\b",
+    r"\bdon't have\b",
+    r"\bdo not have\b",
+    r"\bdoesn't have\b",
+    r"\bdoes not have\b",
+    r"\bdidn't have\b",
+    r"\bnever had\b",
+    r"\bno history of\b",
     r"\bdenies\b",
     r"\bwithout\b",
     r"\bnegative for\b",
     r"\babsent\b",
+    r"\bruled out\b",
     r"\bpas de\b",
     r"\bpas d'",
+    r"\bn'ai pas\b",
+    r"\bn'a pas\b",
     r"\bnie\b",
     r"\bsans\b",
     r"\baucun(?:e)?\b",
@@ -335,6 +346,35 @@ UNCERTAINTY_CUES = (
     r"\bsuspect[ée]?\b",
 )
 
+HISTORICAL_CUES = (
+    r"\bhistory of\b",
+    r"\bpast medical history\b",
+    r"\bprevious(?:ly)?\b",
+    r"\bprior\b",
+    r"\bchildhood\b",
+    r"\byears ago\b",
+    r"\bused to have\b",
+    r"\bresolved\b",
+    r"\bant[ée]c[ée]dents?\b",
+    r"\bancien(?:ne)?\b",
+    r"\bautrefois\b",
+    r"\bil y a \d+ ans\b",
+)
+
+CURRENT_CUES = (
+    r"\bcurrently\b",
+    r"\btoday\b",
+    r"\bnow\b",
+    r"\bacute\b",
+    r"\bonset\b",
+    r"\bfor \d+\b",
+    r"\bsince\b",
+    r"\bactuellement\b",
+    r"\baujourd'hui\b",
+    r"\bdepuis\b",
+    r"\bce matin\b",
+)
+
 SEVERITY_CUES = (
     (r"\bsevere\b|\bs[ée]v[èe]re\b", "severe"),
     (r"\bacute\b|\baigu[ëe]?\b", "acute"),
@@ -343,11 +383,35 @@ SEVERITY_CUES = (
 )
 
 
+def _clause_before(text_lower: str, match_start: int) -> str:
+    window = text_lower[max(0, match_start - 48) : match_start]
+    # Restrict scope to the current clause or coordination boundary
+    parts = re.split(r"[.;,\n]|\bbut\b|\bhowever\b|\bmais\b", window)
+    return parts[-1]
+
+
 def _has_cue_before(text_lower: str, match_start: int, cues: tuple[str, ...]) -> bool:
-    clause = text_lower[max(0, match_start - 32) : match_start]
-    # Restrict scope to the current clause
-    clause = re.split(r"[.;,\n]", clause)[-1]
+    clause = _clause_before(text_lower, match_start)
     return any(re.search(cue, clause) for cue in cues)
+
+
+def _infer_temporal_status(
+    text_lower: str,
+    match_start: int,
+    match_end: int,
+    entity_type: str,
+) -> Literal["current", "historical", "unknown"]:
+    before = _clause_before(text_lower, match_start)
+    after = re.split(r"[.;,\n]|\bbut\b|\bmais\b", text_lower[match_end : match_end + 36])[0]
+    scope = f"{before} {after}"
+
+    if any(re.search(cue, scope) for cue in HISTORICAL_CUES):
+        return "historical"
+    if any(re.search(cue, scope) for cue in CURRENT_CUES):
+        return "current"
+    if entity_type == "CONDITION":
+        return "historical"
+    return "current"
 
 
 def _extract_severity_near(text_lower: str, match_start: int) -> Optional[str]:
@@ -389,6 +453,9 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
                 if effective_type == "MEDICATION" and re.search(r"allerg", preceding):
                     effective_type = "ALLERGY"
 
+                temporal_status = _infer_temporal_status(text_lower, m.start(), m.end(), effective_type)
+                ent_confidence = 0.55 if uncertain else 0.90
+
                 entities.append(
                     NormalizedClinicalEntity(
                         surface_text=text[m.start() : m.end()],
@@ -398,12 +465,14 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
                         concept_code=entry.code,
                         negated=negated,
                         uncertain=uncertain,
+                        temporal_status=temporal_status,
                         severity=severity,
+                        confidence=ent_confidence,
                         start_char=m.start(),
                         end_char=m.end(),
                     )
                 )
-                if entry.is_warning_sign and not negated:
+                if entry.is_warning_sign and not negated and temporal_status != "historical":
                     warning_signs.add(entry.canonical)
 
     return entities, warning_signs
