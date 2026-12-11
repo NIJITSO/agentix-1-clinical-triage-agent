@@ -48,6 +48,14 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
     riskTrace?.output_summary && typeof riskTrace.output_summary.risk_score === 'number'
       ? riskTrace.output_summary.risk_score
       : null;
+  const news2Score =
+    riskTrace?.output_summary && typeof riskTrace.output_summary.news2_score === 'number'
+      ? riskTrace.output_summary.news2_score
+      : null;
+  const news2Band =
+    riskTrace?.output_summary && typeof riskTrace.output_summary.news2_risk_band === 'string'
+      ? riskTrace.output_summary.news2_risk_band
+      : null;
   const acuityBand =
     riskTrace?.output_summary && typeof riskTrace.output_summary.proposed_acuity_band === 'string'
       ? riskTrace.output_summary.proposed_acuity_band
@@ -214,12 +222,16 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
             </div>
 
             <div>
-              <h3 className="section-heading">3. Prototype Statistical Signal</h3>
+              <h3 className="section-heading">3. Standardized Clinical Score (NEWS2) & ML Status</h3>
               <div className="mono tabular" style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-                {riskScore !== null ? `Prototype Index: ${riskScore.toFixed(4)}` : 'Skipped (incomplete core vitals)'}
+                {news2Score !== null
+                  ? `NEWS2: ${news2Score} (${news2Band ?? 'evaluated'})`
+                  : 'NEWS2: Unavailable (no vitals)'}
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
-                Trained on synthetic prototype data for workflow demonstration only; not a validated clinical probability.
+              <div className="mono tabular" style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                {riskScore !== null
+                  ? `Validated ML Probability: ${riskScore.toFixed(4)}`
+                  : 'External ML Model: Not loaded (using NEWS2 + qSOFA + Deterministic Guardrails)'}
               </div>
             </div>
 

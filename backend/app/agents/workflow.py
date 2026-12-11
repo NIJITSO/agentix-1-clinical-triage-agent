@@ -442,7 +442,11 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
                     output_summary={
                         "critical_alerts": out.critical_alerts,
                         "proposed_acuity_band": out.proposed_acuity_band,
+                        "news2_score": out.news2_score,
+                        "news2_risk_band": out.news2_risk_band,
+                        "qsofa_score": out.qsofa_score,
                         "risk_score": out.risk_score,
+                        "model_status": out.model_status,
                     },
                 )
             ],

@@ -124,9 +124,13 @@ class RiskAssessmentOutput(BaseModel):
     supporting_evidence: list[str] = Field(default_factory=list)
     insufficient_evidence_flags: list[str] = Field(default_factory=list)
     proposed_acuity_band: str = "requires_professional_assessment"
+    news2_score: Optional[int] = None
+    news2_risk_band: str = "unavailable"
+    qsofa_score: Optional[int] = None
     risk_score: Optional[float] = None
+    model_status: str = "clinical_rules_and_news2_only"
     assessment: Literal["requires_professional_review"] = "requires_professional_review"
-    model_version: str = "hybrid-rules-lr-v1"
+    model_version: str = "news2-qsofa-guardrails-v1"
     rule_set_version: str = "ed-redflags-v1.0"
 
 
