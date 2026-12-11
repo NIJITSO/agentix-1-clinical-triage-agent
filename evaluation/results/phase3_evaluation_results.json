@@ -1,0 +1,450 @@
+{
+  "phase": "Phase 3 \u2014 Clinical Evaluation & Reliability",
+  "timestamp_utc": "2026-12-11T02:21:07.091496+00:00",
+  "reproducibility": {
+    "random_seed": 42,
+    "python_version": "3.14.2",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 12,
+    "clinical_bert_enabled": "false",
+    "densenet_enabled": "false"
+  },
+  "tool_01_nlp_evaluation": {
+    "dataset_id": "agentix_nlp_eval_v1",
+    "version": "1.0.0",
+    "license": "CC-BY-4.0 (synthetic controlled clinical vignettes)",
+    "results_by_language": {
+      "en": {
+        "num_cases": 3,
+        "summary": {
+          "per_class": {
+            "symptoms": {
+              "tp": 5,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "negated_symptoms": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "medications": {
+              "tp": 2,
+              "fp": 1,
+              "fn": 0,
+              "precision": 0.6667,
+              "recall": 1.0,
+              "f1": 0.8
+            },
+            "allergies": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "medical_history": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            }
+          },
+          "micro_precision": 0.9231,
+          "micro_recall": 1.0,
+          "micro_f1": 0.96,
+          "macro_f1": 0.96
+        },
+        "cases": [
+          {
+            "id": "NLP_EN_01",
+            "extraction_method": "clinical_ner_terminology_v2",
+            "requires_human_review": true,
+            "metrics": {
+              "symptoms": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "negated_symptoms": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medications": {
+                "tp": 2,
+                "fp": 1,
+                "fn": 0,
+                "precision": 0.6667,
+                "recall": 1.0,
+                "f1": 0.8
+              },
+              "allergies": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medical_history": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              }
+            }
+          },
+          {
+            "id": "NLP_EN_02",
+            "extraction_method": "clinical_ner_terminology_v2",
+            "requires_human_review": false,
+            "metrics": {
+              "symptoms": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "negated_symptoms": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medications": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "allergies": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medical_history": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              }
+            }
+          },
+          {
+            "id": "NLP_EN_03",
+            "extraction_method": "clinical_ner_terminology_v2",
+            "requires_human_review": false,
+            "metrics": {
+              "symptoms": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "negated_symptoms": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medications": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "allergies": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medical_history": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              }
+            }
+          }
+        ]
+      },
+      "fr": {
+        "num_cases": 2,
+        "summary": {
+          "per_class": {
+            "symptoms": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "negated_symptoms": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "medications": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "allergies": {
+              "tp": 0,
+              "fp": 1,
+              "fn": 1,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "medical_history": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            }
+          },
+          "micro_precision": 0.875,
+          "micro_recall": 0.875,
+          "micro_f1": 0.875,
+          "macro_f1": 0.6
+        },
+        "cases": [
+          {
+            "id": "NLP_FR_01",
+            "extraction_method": "clinical_ner_terminology_v2",
+            "requires_human_review": true,
+            "metrics": {
+              "symptoms": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "negated_symptoms": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medications": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "allergies": {
+                "tp": 0,
+                "fp": 1,
+                "fn": 1,
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0
+              },
+              "medical_history": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              }
+            }
+          },
+          {
+            "id": "NLP_FR_02",
+            "extraction_method": "clinical_ner_terminology_v2",
+            "requires_human_review": true,
+            "metrics": {
+              "symptoms": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "negated_symptoms": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medications": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "allergies": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              },
+              "medical_history": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "tool_02_news2_verification": {
+    "dataset_id": "agentix_news2_reference_v1",
+    "specification": "Royal College of Physicians NEWS2 (2017)",
+    "total_cases": 5,
+    "passed": 5,
+    "exact_match_rate": 1.0,
+    "cases": [
+      {
+        "id": "NEWS2_BASELINE_NORMAL",
+        "passed": true,
+        "expected": {
+          "applicable": true,
+          "total_score": 0,
+          "risk_band": "low"
+        },
+        "actual": {
+          "applicable": true,
+          "total_score": 0,
+          "risk_band": "low",
+          "spec_version": "RCP-NEWS2-2017"
+        }
+      },
+      {
+        "id": "NEWS2_HIGH_CRITICAL",
+        "passed": true,
+        "expected": {
+          "applicable": true,
+          "total_score": 19,
+          "risk_band": "high"
+        },
+        "actual": {
+          "applicable": true,
+          "total_score": 19,
+          "risk_band": "high",
+          "spec_version": "RCP-NEWS2-2017"
+        }
+      },
+      {
+        "id": "NEWS2_SCALE2_HYPERCAPNIC",
+        "passed": true,
+        "expected": {
+          "applicable": true,
+          "total_score": 0,
+          "risk_band": "low"
+        },
+        "actual": {
+          "applicable": true,
+          "total_score": 0,
+          "risk_band": "low",
+          "spec_version": "RCP-NEWS2-2017"
+        }
+      },
+      {
+        "id": "NEWS2_PEDIATRIC_EXCLUDED",
+        "passed": true,
+        "expected": {
+          "applicable": false,
+          "total_score": null
+        },
+        "actual": {
+          "applicable": false,
+          "total_score": null,
+          "risk_band": "not_applicable_pediatric (<16y)",
+          "spec_version": "RCP-NEWS2-2017"
+        }
+      },
+      {
+        "id": "NEWS2_MISSING_AGE_EXCLUDED",
+        "passed": true,
+        "expected": {
+          "applicable": false,
+          "total_score": null
+        },
+        "actual": {
+          "applicable": false,
+          "total_score": null,
+          "risk_band": "age_unspecified_eligibility_unconfirmed",
+          "spec_version": "RCP-NEWS2-2017"
+        }
+      }
+    ]
+  },
+  "tool_03_imaging_dataset_evaluation": {
+    "status": "NOT_PERFORMED",
+    "reason": "No external labelled chest X-ray dataset (e.g., CheXpert/MIMIC-CXR) is bundled in the repository; synthetic phantom inference is excluded from clinical accuracy claims."
+  },
+  "clinical_validation": {
+    "status": "NOT_PERFORMED",
+    "reason": "Requires prospective/retrospective clinical study, institutional IRB/ethics approval, and regulatory review."
+  }
+}

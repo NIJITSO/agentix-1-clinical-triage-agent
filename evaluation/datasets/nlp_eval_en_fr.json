@@ -1,0 +1,84 @@
+{
+  "dataset_id": "agentix_nlp_eval_v1",
+  "version": "1.0.0",
+  "license": "CC-BY-4.0 (synthetic controlled clinical vignettes)",
+  "provenance": "Authored for Agentix Phase 3 technical evaluation; contains zero real patient data.",
+  "matching_conventions": "Case-insensitive exact normalized string matching per entity category; English and French evaluated separately.",
+  "cases": [
+    {
+      "id": "NLP_EN_01",
+      "language": "en",
+      "patient_description": "58-year-old with chest pain and shortness of breath for 2 hours. Denies fever.",
+      "clinical_notes": "Takes aspirin and lisinopril. Allergy: penicillin.",
+      "medical_history": "History of hypertension.",
+      "expected": {
+        "symptoms": ["Chest pain", "Difficulty breathing"],
+        "negated_symptoms": ["Fever"],
+        "medications": ["aspirin", "lisinopril"],
+        "allergies": ["penicillin"],
+        "medical_history": ["Hypertension"],
+        "temporal_expectations": {"Chest pain": "current", "Hypertension": "historical"}
+      }
+    },
+    {
+      "id": "NLP_EN_02",
+      "language": "en",
+      "patient_description": "I don't have chest pain, but I have fever and cough.",
+      "clinical_notes": "",
+      "medical_history": "",
+      "expected": {
+        "symptoms": ["Fever", "Cough"],
+        "negated_symptoms": ["Chest pain"],
+        "medications": [],
+        "allergies": [],
+        "medical_history": [],
+        "temporal_expectations": {}
+      }
+    },
+    {
+      "id": "NLP_EN_03",
+      "language": "en",
+      "patient_description": "I had chest pain earlier, but it has stopped. Currently experiencing headache.",
+      "clinical_notes": "",
+      "medical_history": "History of asthma during childhood.",
+      "expected": {
+        "symptoms": ["Headache"],
+        "negated_symptoms": [],
+        "medications": [],
+        "allergies": [],
+        "medical_history": ["Asthma"],
+        "temporal_expectations": {"Headache": "current", "Chest pain": "resolved", "Asthma": "historical"}
+      }
+    },
+    {
+      "id": "NLP_FR_01",
+      "language": "fr",
+      "patient_description": "Douleur thoracique et essoufflement depuis 2 heures. Je n'ai pas de fièvre.",
+      "clinical_notes": "Allergie: pénicilline.",
+      "medical_history": "Antécédent d'hypertension.",
+      "expected": {
+        "symptoms": ["Chest pain", "Difficulty breathing"],
+        "negated_symptoms": ["Fever"],
+        "medications": [],
+        "allergies": ["pénicilline"],
+        "medical_history": ["Hypertension"],
+        "temporal_expectations": {}
+      }
+    },
+    {
+      "id": "NLP_FR_02",
+      "language": "fr",
+      "patient_description": "Je n'ai pas de fièvre mais j'ai une toux.",
+      "clinical_notes": "",
+      "medical_history": "Aucun antécédent d'asthme.",
+      "expected": {
+        "symptoms": ["Cough"],
+        "negated_symptoms": ["Fever", "Asthma"],
+        "medications": [],
+        "allergies": [],
+        "medical_history": [],
+        "temporal_expectations": {}
+      }
+    }
+  ]
+}

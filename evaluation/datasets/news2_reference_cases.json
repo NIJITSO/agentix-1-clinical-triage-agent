@@ -1,0 +1,88 @@
+{
+  "dataset_id": "agentix_news2_reference_v1",
+  "version": "1.0.0",
+  "specification": "Royal College of Physicians NEWS2 (2017)",
+  "license": "CC-BY-4.0 (synthetic reference test cases)",
+  "cases": [
+    {
+      "id": "NEWS2_BASELINE_NORMAL",
+      "description": "Normal adult vital signs on room air, alert",
+      "input": {
+        "age": 45,
+        "respiratory_rate": 16,
+        "oxygen_saturation": 98,
+        "supplemental_oxygen": false,
+        "spo2_scale": 1,
+        "blood_pressure_systolic": 120,
+        "heart_rate": 72,
+        "body_temperature": 36.8,
+        "consciousness": "A"
+      },
+      "expected": {"applicable": true, "total_score": 0, "risk_band": "low"}
+    },
+    {
+      "id": "NEWS2_HIGH_CRITICAL",
+      "description": "Severe tachypnea, hypoxemia on O2, hypotension, tachycardia, fever, new confusion",
+      "input": {
+        "age": 68,
+        "respiratory_rate": 26,
+        "oxygen_saturation": 90,
+        "supplemental_oxygen": true,
+        "spo2_scale": 1,
+        "blood_pressure_systolic": 88,
+        "heart_rate": 132,
+        "body_temperature": 39.2,
+        "consciousness": "C"
+      },
+      "expected": {"applicable": true, "total_score": 19, "risk_band": "high"}
+    },
+    {
+      "id": "NEWS2_SCALE2_HYPERCAPNIC",
+      "description": "COPD hypercapnic Scale 2 SpO2=90% on room air (target 88-92% -> 0 pts)",
+      "input": {
+        "age": 70,
+        "respiratory_rate": 18,
+        "oxygen_saturation": 90,
+        "supplemental_oxygen": false,
+        "spo2_scale": 2,
+        "blood_pressure_systolic": 125,
+        "heart_rate": 80,
+        "body_temperature": 37.0,
+        "consciousness": "A"
+      },
+      "expected": {"applicable": true, "total_score": 0, "risk_band": "low"}
+    },
+    {
+      "id": "NEWS2_PEDIATRIC_EXCLUDED",
+      "description": "Patient under 16 years old -> NEWS2 not applicable",
+      "input": {
+        "age": 12,
+        "respiratory_rate": 22,
+        "oxygen_saturation": 98,
+        "supplemental_oxygen": false,
+        "spo2_scale": 1,
+        "blood_pressure_systolic": 110,
+        "heart_rate": 95,
+        "body_temperature": 37.0,
+        "consciousness": "A"
+      },
+      "expected": {"applicable": false, "total_score": null}
+    },
+    {
+      "id": "NEWS2_MISSING_AGE_EXCLUDED",
+      "description": "Unspecified age -> do not silently assume adult eligibility",
+      "input": {
+        "age": null,
+        "respiratory_rate": 18,
+        "oxygen_saturation": 97,
+        "supplemental_oxygen": false,
+        "spo2_scale": 1,
+        "blood_pressure_systolic": 120,
+        "heart_rate": 75,
+        "body_temperature": 36.9,
+        "consciousness": "A"
+      },
+      "expected": {"applicable": false, "total_score": null}
+    }
+  ]
+}

@@ -78,6 +78,19 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
   - **Dataset-based evaluation:** **Not yet performed** (no benchmark on MIMIC-IV-ED, CheXpert, or institutional ED cohorts).
   - **Clinical validation:** **Not yet performed** (requires prospective/retrospective clinical study, radiologist/clinician review, and regulatory assessment).
 
+### Phase 3 — Clinical Evaluation & Reliability
+- **Evaluation Infrastructure:** Added `evaluation/metrics.py` (Precision, Recall, F1, micro/macro F1, AUROC, AUPRC, sensitivity, specificity, confusion matrix), `evaluation/run_phase3_evaluation.py` (`SEED=42`, CPU hardware/environment logging, machine-readable `evaluation/results/phase3_evaluation_results.json`), and `tests/test_phase3_evaluation.py`.
+- **Dataset Provenance & Licensing:**
+  - `evaluation/datasets/nlp_eval_en_fr.json` (`v1.0.0`, `CC-BY-4.0`, synthetic controlled EN/FR clinical vignettes, zero PHI).
+  - `evaluation/datasets/news2_reference_cases.json` (`v1.0.0`, `CC-BY-4.0`, independent `RCP-NEWS2-2017` reference cases).
+- **Actual Calculated Results:**
+  - **`TOOL_01` (NLP):** English (`3` cases): `micro_f1 = 0.96`, `macro_f1 = 0.96` (`micro_precision = 0.9231`, `micro_recall = 1.0`). French (`2` cases, deterministic): `micro_f1 = 0.875`, `macro_f1 = 0.60` (`micro_precision = 0.875`, `micro_recall = 0.875`).
+  - **`TOOL_02` (NEWS2):** `5 / 5` (`exact_match_rate = 1.0`) across baseline normal, critical high (`19`), Scale 2 hypercapnic (`0`), pediatric `< 16` (`not_applicable`), and missing age (`not_applicable`).
+  - **Reliability & Failure Cases (`tests/test_phase3_evaluation.py`):** `7 / 7` passed (empty records, missing vitals, contradictions, invalid units, out-of-range values, corrupted images, unavailable CT/MRI, invalid FHIR R4/HL7v2 ORU, unconfigured PACS).
+- **Evaluations NOT PERFORMED:**
+  - **`TOOL_03` External Dataset Evaluation:** `NOT PERFORMED` (no external labelled chest X-ray dataset such as CheXpert or MIMIC-CXR is bundled).
+  - **Clinical Validation:** `NOT PERFORMED` (requires IRB/ethics approval, prospective/retrospective clinical study, and regulatory review).
+
 ---
 
 ## 4. Requirements & Recommendations for Real-World Clinical Deployment

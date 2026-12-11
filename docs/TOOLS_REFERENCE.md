@@ -324,3 +324,11 @@
     "audit_reference": "AUD-067564E379EE"
   }
   ```
+
+---
+
+## Phase 3 Evaluation Coverage & Reliability Limitations
+- **`TOOL_01`:** Evaluated separately on controlled English (`micro_f1=0.96`, `macro_f1=0.96`) and French (`micro_f1=0.875`, `macro_f1=0.60`) vignettes in `evaluation/datasets/nlp_eval_en_fr.json`.
+- **`TOOL_02`:** Verified `5/5` (`100%`) against independent `RCP-NEWS2-2017` reference cases (`evaluation/datasets/news2_reference_cases.json`), including Scale 1, Scale 2, `< 16` exclusion, and missing-age exclusion.
+- **`TOOL_03`:** Corrupted-image and unavailable CT/MRI failure paths verified; **external labelled chest X-ray dataset evaluation (`AUROC`/`AUPRC`) is `NOT PERFORMED`** (no external dataset bundled).
+- **Reliability Suite:** Structured failure cases (empty records, missing vitals, contradictions, invalid units, out-of-range values, corrupted images, invalid FHIR/HL7v2, unconfigured PACS) verified in `tests/test_phase3_evaluation.py`.

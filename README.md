@@ -10,6 +10,9 @@
 > **Known Model & Evaluation Limitations:**  
 > Optional `ClinicalBERT` (`samrawal/bert-base-uncased_clinical-ner`) is an **English-only** checkpoint, so **French NLP uses deterministic extraction**. Optional `DenseNet-121` (`densenet121-res224-all`) outputs **raw, uncalibrated scores** (not clinical probabilities), and real-model verification on a **synthetic phantom image** does not establish diagnostic accuracy. **No CT/MRI or nnU-Net diagnostic model is available** (`inference_status="unavailable"`).
 
+> **Phase 3 — Clinical Evaluation & Reliability (`evaluation/`):**  
+> Reproducible evaluation pipelines (`evaluation/run_phase3_evaluation.py`, `evaluation/metrics.py`) verify `TOOL_01` on controlled EN/FR vignettes (evaluated separately), `TOOL_02` against independent `RCP-NEWS2-2017` reference cases (`5/5` exact match), and structured failure/uncertainty cases (`tests/test_phase3_evaluation.py`). **External imaging dataset evaluation (e.g., CheXpert/MIMIC-CXR) and clinical validation remain `NOT PERFORMED`.**
+
 > **Full Guides:**  
 > - **[Full Project Report (Status, Tests, Requirements & Recommendations)](docs/PROJECT_REPORT.md)** — complete summary of what was built, observed test/verification results, and next steps.  
 > - **[Business Intelligence, User Guide & All 8 Use Cases](docs/USER_AND_BUSINESS_GUIDE.md)** — roles, UI walkthrough, and concrete clinical scenarios.  
