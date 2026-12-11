@@ -81,6 +81,13 @@ class VitalSignsAnalysisOutput(BaseModel):
     invalid_measurements: list[str] = Field(default_factory=list)
     abnormal_findings: list[str] = Field(default_factory=list)
     safety_alerts: list[str] = Field(default_factory=list)
+    unit_conversions: list[str] = Field(default_factory=list)
+    age_group: str = "adult"
+    news2_applicable: bool = True
+    news2_score: Optional[int] = None
+    news2_risk_band: str = "unavailable"
+    trend_findings: list[str] = Field(default_factory=list)
+    trend_alerts: list[str] = Field(default_factory=list)
     analysis_status: Literal["completed", "partial", "failed"] = "completed"
 
 

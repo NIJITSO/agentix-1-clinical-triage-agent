@@ -266,6 +266,11 @@ async def vitals_node(state: TriageState) -> dict[str, Any]:
                         "abnormal_findings": out.abnormal_findings,
                         "missing_measurements": out.missing_measurements,
                         "invalid_measurements": out.invalid_measurements,
+                        "unit_conversions": out.unit_conversions,
+                        "age_group": out.age_group,
+                        "news2_applicable": out.news2_applicable,
+                        "news2_score": out.news2_score,
+                        "trend_findings": out.trend_findings,
                     },
                 )
             ],

@@ -55,7 +55,12 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
     if any("breath" in s or "dyspnea" in s for s in norm_symptoms):
         risk_factors.append("Reported respiratory distress / dyspnea")
 
-    if scores.news2_score is not None:
+    if age is not None and age < 16:
+        news2_score = None
+        news2_band = "not_applicable_pediatric (<16y)"
+    elif scores.news2_score is not None:
+        news2_score = scores.news2_score
+        news2_band = scores.news2_risk_band
         supporting_evidence.append(
             f"NEWS2 partial/documented score: {scores.news2_score} (band: {scores.news2_risk_band})"
         )
@@ -64,6 +69,8 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
                 f"NEWS2 incomplete (missing: {', '.join(scores.news2_missing_parameters)})"
             )
     else:
+        news2_score = None
+        news2_band = "unavailable"
         insufficient_flags.append("NEWS2 score unavailable (no vital parameters documented)")
 
     if scores.qsofa_score is not None and scores.qsofa_score >= 2:
@@ -92,9 +99,9 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
         supporting_evidence.append(f"Cross-checked {len(input_data.protocol_criteria)} retrieved protocol passage(s)")
 
     proposed_band = "requires_professional_assessment"
-    if guardrail.should_escalate or scores.news2_risk_band == "high":
+    if guardrail.should_escalate or news2_band == "high":
         proposed_band = "immediate_urgent_review_proposed"
-    elif guardrail.safety_status.value == "elevated_attention" or scores.news2_risk_band in ("medium", "low_medium"):
+    elif guardrail.safety_status.value == "elevated_attention" or news2_band in ("medium", "low_medium"):
         proposed_band = "prompt_clinical_review_proposed"
     elif not insufficient_flags:
         proposed_band = "standard_triage_review_proposed"
@@ -105,8 +112,8 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
         supporting_evidence=list(dict.fromkeys(supporting_evidence)),
         insufficient_evidence_flags=list(dict.fromkeys(insufficient_flags)),
         proposed_acuity_band=proposed_band,
-        news2_score=scores.news2_score,
-        news2_risk_band=scores.news2_risk_band,
+        news2_score=news2_score,
+        news2_risk_band=news2_band,
         qsofa_score=scores.qsofa_score,
         risk_score=risk_score,
         model_status=model_status,

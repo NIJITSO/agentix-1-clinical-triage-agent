@@ -1,7 +1,9 @@
 """Triage workflow orchestration, HITL validation, and alert routes."""
 
 import json
+from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.triage_agent import triage_agent
@@ -9,9 +11,45 @@ from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import HumanValidationAction
+from app.services.device_integration_service import parse_fhir_observation_bundle, parse_hl7v2_oru_message
 from app.tools.escalation_tool import ACTIVE_ALERTS
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
+
+
+class DeviceIngestRequest(BaseModel):
+    """Bedside monitor / EHR observation ingestion payload (FHIR R4 Bundle or HL7v2 ORU)."""
+
+    patient_id: str = Field(..., min_length=1)
+    age: Optional[int] = Field(default=None, ge=0, le=130)
+    protocol: Literal["fhir_r4", "hl7v2_oru"]
+    fhir_bundle: Optional[dict[str, Any]] = None
+    hl7v2_message: Optional[str] = None
+    patient_description: Optional[str] = None
+    reported_symptoms: list[str] = Field(default_factory=list)
+
+
+@router.post("/device-ingest")
+async def ingest_device_vitals_and_run_triage(payload: DeviceIngestRequest) -> dict:
+    """Parse HL7 FHIR R4 Observations or HL7v2 ORU^R01 monitor data and run EmergencyTriageAgent."""
+    if payload.protocol == "fhir_r4":
+        if not payload.fhir_bundle:
+            raise HTTPException(status_code=400, detail="fhir_bundle is required for protocol='fhir_r4'.")
+        vitals = parse_fhir_observation_bundle(payload.fhir_bundle, age=payload.age)
+    else:
+        if not payload.hl7v2_message:
+            raise HTTPException(status_code=400, detail="hl7v2_message is required for protocol='hl7v2_oru'.")
+        vitals = parse_hl7v2_oru_message(payload.hl7v2_message, age=payload.age)
+
+    intake = PatientIntakeRequest(
+        patient_id=payload.patient_id,
+        age=payload.age,
+        patient_description=payload.patient_description,
+        reported_symptoms=payload.reported_symptoms,
+        vital_signs=vitals,
+        source=f"device_{payload.protocol}",
+    )
+    return await triage_agent.start_triage(intake)
 
 
 @router.post("/run")

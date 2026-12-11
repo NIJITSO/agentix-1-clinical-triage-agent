@@ -23,12 +23,19 @@ class VitalSignsInput(BaseModel):
     """Structured vital sign input preserving None for unavailable measurements."""
 
     age: Optional[int] = Field(default=None, ge=0, le=130)
+    is_pregnant: Optional[bool] = None
+    temperature_unit: Literal["C", "F"] = "C"
+    pressure_unit: Literal["mmHg", "kPa"] = "mmHg"
     heart_rate: Optional[float] = Field(default=None, description="Beats per minute (bpm)")
-    blood_pressure_systolic: Optional[float] = Field(default=None, description="mmHg")
-    blood_pressure_diastolic: Optional[float] = Field(default=None, description="mmHg")
+    blood_pressure_systolic: Optional[float] = Field(default=None, description="mmHg (or kPa)")
+    blood_pressure_diastolic: Optional[float] = Field(default=None, description="mmHg (or kPa)")
     oxygen_saturation: Optional[float] = Field(default=None, description="SpO2 percentage")
-    body_temperature: Optional[float] = Field(default=None, description="Degrees Celsius")
+    body_temperature: Optional[float] = Field(default=None, description="Degrees Celsius (or Fahrenheit)")
     respiratory_rate: Optional[float] = Field(default=None, description="Breaths per minute")
+    historical_readings: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional prior vital sign readings ordered oldest-to-newest for trend analysis",
+    )
     other_measurements: dict[str, Any] = Field(default_factory=dict)
 
 
