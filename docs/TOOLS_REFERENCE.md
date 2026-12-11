@@ -8,15 +8,15 @@
 
 **All 8 tools (`TOOL_01`–`TOOL_08`) are implemented** in `backend/app/tools/`, wired into the single-orchestrator LangGraph workflow (`backend/app/agents/workflow.py`), and exposed with typed Pydantic input/output schemas and LangChain `@tool` wrappers.
 
-> **MVP Implementation Scope:**  
-> - **Core MVP tools (`TOOL_01`, `TOOL_02`, `TOOL_04`, `TOOL_05`, `TOOL_06`, `TOOL_07`, `TOOL_08`)** run end-to-end: `TOOL_01` performs bilingual (EN/FR) Clinical NER + `SNOMED-CT`/`ICD-10-CM`/`RxNorm` normalization; `TOOL_04` uses Hybrid Okapi BM25 + Biomedical Concept Embeddings + RRF over `knowledge_base/`; `TOOL_05` uses standardized `NEWS2` + `qSOFA` + deterministic red-flag rules (with an external dataset calibration/validation pipeline in `scripts/train_risk_model.py`).  
-> - **Optional `TOOL_03` (`Medical Image Analyzer`)** is implemented as a **safe MVP boundary**: it validates supported image formats and file existence and enforces preliminary radiology disclaimers, without attaching a PyTorch/MONAI diagnostic CV model yet.
+> **Implementation Scope & Verified Real Models:**  
+> - **Core & Optional AI (`TOOL_01`–`TOOL_08`):** `TOOL_01` runs bilingual EN/FR Clinical NER + `SNOMED-CT`/`ICD-10-CM`/`RxNorm` normalization with optional real Hugging Face `samrawal/bert-base-uncased_clinical-ner` (`requirements-nlp.txt`); `TOOL_02` runs explicit unit conversion, PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017`, timestamped trends, and FHIR R4/HL7v2 ORU parsing; `TOOL_03` runs PNG/JPEG/DICOM/CT/MRI preprocessing, upload API, PACS DICOMweb client, and optional real `torchxrayvision` `densenet121-res224-all` (`requirements-imaging.txt`); `TOOL_04` runs Hybrid BM25 + Biomedical Concept Embeddings + RRF; `TOOL_05` runs `NEWS2` + `qSOFA` + deterministic red-flag rules (with external dataset training pipeline `scripts/train_risk_model.py`).  
+> - **Honest Model Statuses:** CT, MRI, and nnU-Net models report `inference_status="unavailable"` until trained weights are supplied; Grad-CAM heatmaps remain `False`.
 
 | ID | Tool Name | Priority | Status | Source File |
 | :--- | :--- | :--- | :--- | :--- |
-| `TOOL_01` | Medical NLP Extractor | Core | Implemented (Clinical NER + SNOMED/ICD-10/RxNorm + Optional LLM) | `backend/app/tools/medical_nlp_tool.py` |
-| `TOOL_02` | Vital Signs Analyzer | Core | Implemented (100% Deterministic) | `backend/app/tools/vital_signs_tool.py` |
-| `TOOL_03` | Medical Image Analyzer | Optional | Implemented (MVP Format/Safety Boundary) | `backend/app/tools/medical_image_tool.py` |
+| `TOOL_01` | Medical NLP Extractor | Core | Implemented (EN/FR NER + SNOMED/ICD-10/RxNorm + Real ClinicalBERT) | `backend/app/tools/medical_nlp_tool.py` |
+| `TOOL_02` | Vital Signs Analyzer | Core | Implemented (Explicit Units + PALS + RCP NEWS2 + Trends + FHIR/HL7v2) | `backend/app/tools/vital_signs_tool.py` |
+| `TOOL_03` | Medical Image Analyzer | Optional | Implemented (DICOM/CT/MRI Preprocessing + Real DenseNet-121 + PACS) | `backend/app/tools/medical_image_tool.py` |
 | `TOOL_04` | Medical Knowledge Retrieval | Core | Implemented (Hybrid BM25 + Biomedical Embeddings + RRF) | `backend/app/tools/medical_rag_tool.py` |
 | `TOOL_05` | Clinical Risk Assessment Engine | Core | Implemented (NEWS2 + qSOFA + Guardrails + External ML Loader) | `backend/app/tools/risk_assessment_tool.py` |
 | `TOOL_06` | Patient Record Manager | Persistence | Implemented (Async SQLAlchemy + Audit) | `backend/app/tools/patient_record_tool.py` |

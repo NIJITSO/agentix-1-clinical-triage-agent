@@ -121,9 +121,9 @@ flowchart TD
 
 | ID | Tool Name | File | Purpose & Behavior |
 | :--- | :--- | :--- | :--- |
-| **TOOL_01** | **Medical NLP Extractor** | `backend/app/tools/medical_nlp_tool.py` | Bilingual (EN/FR) Clinical NER & terminology normalization (`SNOMED-CT`, `ICD-10-CM`, `RxNorm`) extracting symptoms, negations, duration, anatomy, history, medications, allergies, warning signs, and uncertainty markers, with optional OpenAI/Gemini/Ollama LLM NER enrichment. |
-| **TOOL_02** | **Vital Signs Analyzer** | `backend/app/tools/vital_signs_tool.py` | **100% deterministic.** Validates numerical plausibility (e.g., rejects implausible HR like `500` or diastolic BP >= systolic BP), compares against age-adjusted ranges (infant, child, adult), identifies abnormal findings/alerts, and explicitly lists unavailable (`null`) measurements without ever imputing them. |
-| **TOOL_03** | **Medical Image Analyzer** | `backend/app/tools/medical_image_tool.py` | **Optional MVP boundary.** Validates supported medical image extensions (`.png`, `.jpg`, `.jpeg`, `.dcm`, `.dicom`) and file availability, returning safe preliminary status and limitations. Automatically deferred if urgent clinical escalation is triggered so imaging never delays critical care. |
+| **TOOL_01** | **Medical NLP Extractor** | `backend/app/tools/medical_nlp_tool.py` | Bilingual (EN/FR) Clinical NER & terminology normalization (`SNOMED-CT`, `ICD-10-CM`, `RxNorm`) with clause/coordination negation scope, temporal classification (`current`, `historical`, `resolved`, `unknown`), heuristic confidence + `requires_human_review`, optional `samrawal/bert-base-uncased_clinical-ner` (`ClinicalBERT`), and optional OpenAI/Gemini/Ollama LLM NER. |
+| **TOOL_02** | **Vital Signs Analyzer** | `backend/app/tools/vital_signs_tool.py` | **100% deterministic.** Explicit unit conversion (`F → C`, `kPa → mmHg`), PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017` (Scale 1/2, supplemental O2, AVPU, `<16y` & missing-age guards), timestamped trend analysis, and HL7 FHIR R4 / HL7v2 ORU ingestion (`POST /api/triage/device-ingest`). |
+| **TOOL_03** | **Medical Image Analyzer** | `backend/app/tools/medical_image_tool.py` | **Preprocessing + Optional DenseNet-121.** PNG/JPEG corruption & EXIF/aspect-ratio preprocessing, DICOM (`pydicom`) `MONOCHROME1`/VOI LUT/CT HU windowing/MRI z-score normalization, optional `torchxrayvision` DenseNet-121 (`densenet121-res224-all`), `POST /api/triage/upload-image`, and PACS DICOMweb client (`QIDO-RS`, `WADO-RS`, `STOW-RS`). |
 | **TOOL_04** | **Medical Knowledge Retrieval** | `backend/app/tools/medical_rag_tool.py` | Hybrid **Okapi BM25 + Biomedical Concept Embeddings + Reciprocal Rank Fusion (RRF)** (`embedding_service.py` + `medical_protocol_service.py`) over `knowledge_base/`, returning grounded passages, document IDs, versions, and approval status. |
 | **TOOL_05** | **Clinical Risk Assessment Engine** | `backend/app/tools/risk_assessment_tool.py` | Standardized **NEWS2** + **qSOFA** clinical scoring + deterministic red-flag rules, with optional externally validated ML model loading (`scripts/train_risk_model.py` + `risk_model_service.py`). Never imputes missing vitals and always returns `assessment="requires_professional_review"`. |
 | **TOOL_06** | **Patient Record Manager** | `backend/app/tools/patient_record_tool.py` | Reads prior patient encounter history at intake and writes validated reports, tool traces, and human decisions to SQLAlchemy (`encounters` and `audit_logs` tables). |
@@ -250,19 +250,32 @@ Agent/
 - **Node.js 18+** and **npm** (verified on Node v22.13.0)
 
 ### 1. Backend Setup
+
+**Lightweight Core Installation (works offline without downloading large ML weights):**
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
-*(Optional)* Configure an LLM API key or PostgreSQL URL by copying `.env.example` to `.env`:
+**Optional Heavyweight AI Models (CPU or CUDA):**
+- **ClinicalBERT NER (`samrawal/bert-base-uncased_clinical-ner`):**
+  ```powershell
+  .\.venv\Scripts\python.exe -m pip install -r backend\requirements-nlp.txt
+  ```
+- **Chest X-Ray DenseNet-121 (`densenet121-res224-all`) & DICOM decoders:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m pip install -r backend\requirements-imaging.txt
+  ```
+- **All AI dependencies together:** `.\.venv\Scripts\python.exe -m pip install -r backend\requirements-all-ai.txt` *(for CUDA GPU, install the matching PyTorch CUDA wheel from https://pytorch.org/get-started/locally/ first)*.
+
+*(Optional)* Configure `.env` by copying `.env.example`:
 ```ini
-# Leave unset to use the built-in deterministic offline planner
 AGENTIX_LLM_PROVIDER=auto
-AGENTIX_LLM_MODEL=gpt-4o-mini
-# AGENTIX_OPENAI_API_KEY=your-key
-# AGENTIX_GEMINI_API_KEY=your-key
-# AGENTIX_DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/agentix
+AGENTIX_ENABLE_CLINICAL_BERT=false
+AGENTIX_CLINICAL_BERT_MODEL=samrawal/bert-base-uncased_clinical-ner
+AGENTIX_ENABLE_IMAGING_MODELS=false
+AGENTIX_IMAGING_CHECKPOINT=densenet121-res224-all
+# AGENTIX_PACS_DICOMWEB_URL=https://pacs.example.org/dicom-web
 ```
 
 Start the FastAPI backend:
@@ -286,7 +299,7 @@ Open the Vite URL shown in the terminal (default `http://localhost:5173`). Vite 
 ```powershell
 .\.venv\Scripts\pytest.exe -v
 ```
-Covers all 23 unit and integration tests across Clinical NER/terminology normalization (EN/FR), vital signs, hybrid BM25+biomedical RAG, NEWS2/qSOFA risk scoring, deterministic guardrails, conditional tool selection, FastAPI endpoints, `P001` end-to-end execution, HITL loop-back, and simulated tool failures.
+Covers all **46** unit and integration tests across Clinical NER/negation/temporal/ClinicalBERT (`TOOL_01`), explicit units/RCP NEWS2/pediatric/pregnancy/trends/FHIR/HL7v2 (`TOOL_02`), PNG/JPEG/DICOM/CT/MRI/DenseNet-121/PACS (`TOOL_03`), hybrid BM25+biomedical RAG (`TOOL_04`), NEWS2/qSOFA risk scoring (`TOOL_05`), deterministic guardrails, FastAPI endpoints, and 4 real-model integration modes.
 
 ### Frontend Type-Check & Production Bundle
 ```powershell
