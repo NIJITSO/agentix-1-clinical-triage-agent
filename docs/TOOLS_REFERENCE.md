@@ -28,14 +28,18 @@
 ## Detailed Tool Breakdown & Examples
 
 ### `TOOL_01` — Medical NLP Extractor
-- **File:** `backend/app/tools/medical_nlp_tool.py`
+- **File:** `backend/app/tools/medical_nlp_tool.py` (backed by `clinical_terminology_service.py`, `clinical_bert_service.py`, `llm_service.py`)
 - **When the Agent Invokes It:** `orchestrator_node` routes to `nlp_node` when `raw_patient_description`, `raw_clinical_notes`, `raw_medical_history`, or `reported_symptoms` is non-empty and `extracted_nlp` is `None`. Skipped automatically when only numerical vital signs are provided.
-- **Operations:** Extracts symptoms, negated symptoms (e.g., *"denies fever"*), symptom duration, anatomical locations, past medical history, medications, allergies, warning signs, uncertainty markers, and missing info. Optionally merges structured entities from `llm_service.extract_clinical_entities()` when an API key is configured.
+- **Operations:**
+  - **Bilingual EN/FR Deterministic Extraction:** Extracts symptoms, diseases/conditions, anatomy, medications, allergies, medical history, symptom severity, duration, onset, uncertainty markers, and negated findings.
+  - **Optional Real ClinicalBERT Inference:** When `AGENTIX_ENABLE_CLINICAL_BERT=true` and `requirements-nlp.txt` dependencies are installed, runs Hugging Face `samrawal/bert-base-uncased_clinical-ner` (`problem`, `treatment`, `test` labels — mapped into clinical findings, medications/treatments, and a dedicated `tests` list). **English-only limitation:** `samrawal/bert-base-uncased_clinical-ner` is an English-only checkpoint; French clinical text uses the deterministic French extraction pipeline without fabricating multilingual neural NER.
+  - **Negation & Temporal Extraction:** Clause- and coordination-aware negation scope (`don't have`, `no history of`, `ruled out`, `ne présente pas`, `aucun antécédent de`, contrastive `but`/`mais`) and explicit temporal status (`current`, `historical`, `resolved`, `unknown`). Model outputs never overwrite deterministic negation or temporal status.
+  - **Terminology Normalization & Review Flags:** Maps entities to `SNOMED-CT`, `ICD-10-CM`, and `RxNorm` (returning `UNMAPPED` when no authoritative match exists) and sets `requires_human_review` + `review_reasons` on low-confidence, ambiguous, or unmapped entities.
 - **Example Input (`MedicalNLPInput`):**
   ```json
   {
     "patient_description": "58-year-old with chest pain and shortness of breath for 2 hours. Denies fever, no abdominal pain.",
-    "clinical_notes": "Patient takes aspirin, lisinopril. Allergy: penicillin.",
+    "clinical_notes": "Patient takes aspirin, lisinopril. Allergy: penicillin. Troponin test ordered.",
     "medical_history": "History of hypertension and diabetes."
   }
   ```
@@ -48,21 +52,45 @@
     "medical_history": ["Hypertension", "Diabetes"],
     "medications": ["aspirin", "lisinopril"],
     "allergies": ["penicillin"],
+    "tests": ["Troponin test"],
     "symptom_duration": "for 2 hours",
     "warning_signs": ["Chest pain", "Difficulty breathing"],
     "missing_information": [],
     "uncertainty_markers": [],
+    "normalized_entities": [
+      {
+        "original_text": "chest pain",
+        "normalized_term": "Chest pain",
+        "terminology_system": "SNOMED-CT",
+        "terminology_code": "29857009",
+        "negated": false,
+        "temporal_status": "current",
+        "mapping_status": "MAPPED"
+      }
+    ],
     "confidence": 0.88,
-    "extraction_method": "deterministic_clinical_nlp"
+    "requires_human_review": false,
+    "review_reasons": [],
+    "extraction_method": "hybrid_deterministic_clinical_bert",
+    "model_metadata": {
+      "model_id": "samrawal/bert-base-uncased_clinical-ner",
+      "model_loaded": true,
+      "device": "cpu",
+      "inference_status": "completed"
+    }
   }
   ```
 
 ---
 
 ### `TOOL_02` — Vital Signs Analyzer
-- **File:** `backend/app/tools/vital_signs_tool.py`
+- **File:** `backend/app/tools/vital_signs_tool.py` (backed by `clinical_scores_service.py`, `device_integration_service.py`)
 - **When the Agent Invokes It:** `orchestrator_node` routes to `vitals_node` whenever `raw_vital_signs` is non-empty and `vital_signs_analysis` is `None`. `vitals_node` also cross-checks NLP negations against vital abnormalities via `detect_clinical_contradictions()`.
-- **Operations:** Validates numerical plausibility (`PLAUSIBLE_VITAL_BOUNDS` + systolic > diastolic check), compares against age-adjusted heart rate and respiratory rate reference ranges, flags abnormalities and safety alerts, and explicitly lists `null` fields under `missing_measurements` without ever imputing defaults.
+- **Operations:**
+  - **Explicit Unit Conversion & Plausibility:** Converts explicit `°F` → `°C` and `kPa` → `mmHg` (recorded in `unit_conversions`; ambiguous units are rejected rather than guessed). Validates `PLAUSIBLE_VITAL_BOUNDS`, inverted blood pressure (`diastolic >= systolic`), and preserves `null` fields under `missing_measurements`.
+  - **Age-Specific & Pregnancy Pathways:** Applies PALS pediatric age subdivisions (neonate, infant, toddler, preschool, school-age, adolescent), adult reference ranges, and separate pregnancy/gestational-age flagging for obstetric review.
+  - **Complete RCP NEWS2 (`RCP-NEWS2-2017`):** Scores respiratory rate, SpO2 Scale 1 & Scale 2, supplemental oxygen, systolic BP, pulse, temperature, and consciousness/new confusion. Marks NEWS2 as `not_applicable` for patients `< 16` years and never assumes adult eligibility when age is unspecified.
+  - **Timestamped Trends & Device Ingestion:** Evaluates baseline-to-latest trends over timestamped readings (handling out-of-order or duplicate observations) and parses HL7 FHIR R4 `Observation`/Bundle payloads and HL7v2 ORU `OBX` segments via `POST /api/triage/device-ingest`.
 - **Example Input (`VitalSignsAnalyzerInput` — Scenario `P001`):**
   ```json
   {
@@ -72,13 +100,16 @@
     "blood_pressure_systolic": null,
     "blood_pressure_diastolic": null,
     "body_temperature": null,
-    "respiratory_rate": null
+    "respiratory_rate": null,
+    "temperature_unit": "C",
+    "pressure_unit": "mmHg"
   }
   ```
 - **Example Output (`VitalSignsAnalysisOutput`):**
   ```json
   {
     "validated_measurements": {"heart_rate": 115.0, "oxygen_saturation": 91.0},
+    "unit_conversions": [],
     "missing_measurements": ["Blood pressure", "Temperature", "Respiratory rate"],
     "invalid_measurements": [],
     "abnormal_findings": [
@@ -86,6 +117,13 @@
       "Low oxygen saturation (SpO2=91.0%)"
     ],
     "safety_alerts": ["Critical hypoxemia detected (SpO2=91.0% <= 92%)"],
+    "news2_result": {
+      "applicable": true,
+      "total_score": 5,
+      "risk_band": "medium",
+      "spec_version": "RCP-NEWS2-2017"
+    },
+    "trend_findings": [],
     "analysis_status": "completed"
   }
   ```
@@ -93,28 +131,43 @@
 ---
 
 ### `TOOL_03` — Medical Image Analyzer (Optional)
-- **File:** `backend/app/tools/medical_image_tool.py`
+- **File:** `backend/app/tools/medical_image_tool.py` (backed by `medical_imaging_service.py`, `pacs_service.py`, `triage_routes.py`)
 - **When the Agent Invokes It:** `orchestrator_node` routes to `image_node` **only when** `image_references` is non-empty, `image_analysis` is `None`, `settings.enable_optional_imaging_tool` is `True`, and **`escalation_triggered` is `False`**. When urgent escalation triggers, `TOOL_03` is deferred so critical care is never delayed.
-- **Operations:** Validates supported extensions (`.png`, `.jpg`, `.jpeg`, `.dcm`, `.dicom`) and file availability, returning explicit limitations and preliminary-finding disclaimers.
+- **Operations:**
+  - **Preprocessing & Ingestion:** Supports PNG/JPEG (EXIF orientation, corruption detection, aspect-ratio preservation, normalization), DICOM (`pydicom` metadata, rescale slope/intercept, `MONOCHROME1`/`2`, VOI LUT), CT (Hounsfield Units & windowing), MRI (sequence metadata & normalization), multipart upload (`POST /api/triage/upload-image`), and PACS DICOMweb (`QIDO-RS`, `WADO-RS`, `STOW-RS`).
+  - **Optional Real `DenseNet-121` Inference:** When `AGENTIX_ENABLE_DENSENET=true` and `requirements-imaging.txt` dependencies are installed, runs `torchxrayvision` `densenet121-res224-all` on chest X-rays, returning raw uncalibrated scores across all 18 supported pathologies (`Atelectasis`, `Consolidation`, `Infiltration`, `Pneumothorax`, `Edema`, `Emphysema`, `Fibrosis`, `Effusion`, `Pneumonia`, `Pleural_Thickening`, `Cardiomegaly`, `Nodule`, `Mass`, `Hernia`, `Lung Lesion`, `Fracture`, `Lung Opacity`, `Enlarged Cardiomediastinum`).
+  - **Honest Limitations:** Model scores are **raw and uncalibrated** (not calibrated clinical probabilities), real inference has only been demonstrated on a **synthetic phantom image** (not a clinical dataset), `Grad-CAM` localization is `False`, and CT/MRI/nnU-Net diagnostic models report `inference_status="unavailable"` until trained weights are supplied.
 - **Example Input (`MedicalImageInput`):**
   ```json
   {
-    "image_path": "ankle.png",
+    "image_path": "chest_xray_phantom.png",
     "image_type": "X-ray",
-    "clinical_context": "Ankle sprain"
+    "clinical_context": "Chest pain and dyspnea"
   }
   ```
 - **Example Output (`MedicalImageAnalysisOutput`):**
   ```json
   {
     "image_type": "X-ray",
-    "candidate_findings": [],
-    "model_confidence": null,
+    "preprocessing_status": "completed",
+    "model_configured": true,
+    "dependencies_installed": true,
+    "weights_available": true,
+    "model_loaded": true,
+    "inference_status": "completed",
+    "clinical_validation_status": "unvalidated_prototype",
+    "model_id": "densenet121-res224-all",
+    "device": "cpu",
+    "candidate_findings": [
+      {"pathology": "Lung Opacity", "raw_score": 0.5621, "calibrated": false},
+      {"pathology": "Effusion", "raw_score": 0.4812, "calibrated": false}
+    ],
+    "grad_cam_available": false,
     "limitations": [
-      "Image file not present on local server storage; automated CV model not executed.",
+      "Scores are raw uncalibrated model outputs, not clinical probabilities.",
       "Radiology interpretation by a qualified clinician is required."
     ],
-    "analysis_status": "skipped",
+    "analysis_status": "completed",
     "preliminary_notice": "Image findings are preliminary and must be interpreted by qualified medical professionals."
   }
   ```

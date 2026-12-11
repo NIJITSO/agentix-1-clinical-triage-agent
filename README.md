@@ -7,6 +7,9 @@
 > **Clinical Safety & Prototype Notice:**  
 > `Agentix_1` (`EmergencyTriageAgent`) is a **clinical decision-support prototype**. It does **not** independently diagnose patients, prescribe treatments, or finalize real-world triage priorities. All protocols in `knowledge_base/` are synthetic/educational prototype references, and every assessment requires explicit validation by an authorized healthcare professional.
 
+> **Known Model & Evaluation Limitations:**  
+> Optional `ClinicalBERT` (`samrawal/bert-base-uncased_clinical-ner`) is an **English-only** checkpoint, so **French NLP uses deterministic extraction**. Optional `DenseNet-121` (`densenet121-res224-all`) outputs **raw, uncalibrated scores** (not clinical probabilities), and real-model verification on a **synthetic phantom image** does not establish diagnostic accuracy. **No CT/MRI or nnU-Net diagnostic model is available** (`inference_status="unavailable"`).
+
 > **Full Guides:**  
 > - **[Full Project Report (Status, Tests, Requirements & Recommendations)](docs/PROJECT_REPORT.md)** — complete summary of what was built, observed test/verification results, and next steps.  
 > - **[Business Intelligence, User Guide & All 8 Use Cases](docs/USER_AND_BUSINESS_GUIDE.md)** — roles, UI walkthrough, and concrete clinical scenarios.  

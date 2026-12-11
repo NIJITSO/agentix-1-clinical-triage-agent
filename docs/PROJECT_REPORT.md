@@ -26,9 +26,9 @@ Unlike a single-prompt chatbot or standalone classifier, `Agentix_1` separates *
   - `workflow.py`: Stateful graph with `intake_node`, `orchestrator_node`, tool nodes (`nlp_node`, `vitals_node`, `image_node`, `rag_node`, `risk_node`), `safety_gate_node`, `escalation_node`, `report_node`, `human_validation_node` (LangGraph `interrupt()`), and `documentation_node`.
   - `triage_agent.py`: `EmergencyTriageAgent` wrapper managing `MemorySaver` checkpoints, `start_triage()`, and `submit_human_validation()` (`Command(resume=...)`).
 - **Specialized Tools (`tools/` — All 8 Implemented):**
-  - `TOOL_01` `medical_nlp_tool.py`: Bilingual (EN/FR) Clinical NER + `SNOMED-CT` / `ICD-10-CM` / `RxNorm` terminology normalization (`clinical_terminology_service.py`) + optional OpenAI/Gemini/Ollama LLM NER.
-  - `TOOL_02` `vital_signs_tool.py`: Deterministic plausibility validation and age-adjusted vital sign analysis (`None` preserved as missing).
-  - `TOOL_03` `medical_image_tool.py`: Optional MVP boundary validating `.png`/`.jpg`/`.jpeg`/`.dcm`/`.dicom` format and file existence; automatically deferred when urgent escalation triggers.
+  - `TOOL_01` `medical_nlp_tool.py`: Bilingual (EN/FR) Clinical NER + `SNOMED-CT` / `ICD-10-CM` / `RxNorm` terminology normalization (`clinical_terminology_service.py`) + optional real `samrawal/bert-base-uncased_clinical-ner` (`clinical_bert_service.py`) + optional OpenAI/Gemini/Ollama LLM NER.
+  - `TOOL_02` `vital_signs_tool.py`: Explicit unit conversions (`°F` → `°C`, `kPa` → `mmHg`), plausibility validation, PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017` (`Scale 1`/`Scale 2`), timestamped trends, and FHIR R4 / HL7v2 ORU ingestion (`device_integration_service.py`).
+  - `TOOL_03` `medical_image_tool.py`: PNG/JPEG/DICOM/CT/MRI preprocessing (`medical_imaging_service.py`), multipart upload (`POST /api/triage/upload-image`), PACS DICOMweb (`pacs_service.py`), and optional real `torchxrayvision` `densenet121-res224-all` inference; automatically deferred when urgent escalation triggers.
   - `TOOL_04` `medical_rag_tool.py`: Hybrid Okapi BM25 + Biomedical Concept Embeddings + RRF retrieval over `knowledge_base/` returning grounded passages, document IDs, versions, and approval status.
   - `TOOL_05` `risk_assessment_tool.py`: Standardized `NEWS2` + `qSOFA` scoring + deterministic red-flag rules, with external validated ML dataset training/calibration pipeline (`scripts/train_risk_model.py` + `risk_model_service.py`).
   - `TOOL_06` `patient_record_tool.py`: Async SQLAlchemy reads at intake and writes post-HITL validation with audit entries.
@@ -63,9 +63,20 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
 
 | Verification Check | Command / Target | Outcome | Scope & Notes |
 | :--- | :--- | :--- | :--- |
-| **Backend Automated Test Suite** | `.\.venv\Scripts\pytest.exe -v` | **46 passed in 35.84s** (exit code `0`, 0 warnings) | Covers all 8 test files in `tests/`: `test_agent_workflow.py`, `test_tool_selection.py`, `test_nlp_tool.py` (10 negation cases, temporal statuses, ClinicalBERT), `test_vital_signs.py` (units, RCP NEWS2 Scale 1/2, pediatric/pregnancy, trends, FHIR/HL7v2), `test_image_tool.py` (PNG/JPEG/DICOM/CT/MRI/DenseNet-121/PACS/upload), `test_rag.py`, `test_risk_assessment.py`, `test_safety.py`, and `test_real_models_integration.py` (4 real-model modes with `samrawal/bert-base-uncased_clinical-ner` and `densenet121-res224-all`). |
+| **Backend Automated Test Suite** | `.\.venv\Scripts\pytest.exe -v` | **46 passed in 35.84s** (recorded `2026-12-10`, exit code `0`, 0 warnings) | Covers all 9 test files in `tests/`: `test_agent_workflow.py`, `test_tool_selection.py`, `test_nlp_tool.py` (10 negation cases, temporal statuses, ClinicalBERT), `test_vital_signs.py` (units, RCP NEWS2 Scale 1/2, pediatric/pregnancy, trends, FHIR/HL7v2), `test_image_tool.py` (PNG/JPEG/DICOM/CT/MRI/DenseNet-121/PACS/upload), `test_rag.py`, `test_risk_assessment.py`, `test_safety.py`, and `test_real_models_integration.py` (4 real-model modes with `samrawal/bert-base-uncased_clinical-ner` and `densenet121-res224-all`). |
 | **Frontend Type-Check & Build** | `cd frontend; npm run build` (`tsc -b && vite build`) | **Passed** (exit code `0`, built in `1.90s`) | `1593` modules transformed cleanly into `dist/`. |
 | **Live Browser End-to-End Check** | `http://localhost:5173/` (proxying `/api` and `/health` to `http://127.0.0.1:8000`) | **Passed** (HTTP 200, 0 console/page errors; host-verified origin) | Ran Scenario `P001` (`ENC-3F4FEABDA8`). Confirmed `urgent_human_assessment_required`, `ALT-71F3A4C6F3` (`RED_FLAG_HYPOXEMIA`), 7 `success` tool traces (`TOOL_06`, `TOOL_01`, `TOOL_08`, `TOOL_02`, `TOOL_04`, `TOOL_05` with `risk_score: 0.8237`, `TOOL_07` `RPT-CAD57307D9`), and `pending_human_review` gate. |
+
+### Phase 2 — Real Model Execution and Verification
+- **ClinicalBERT (`samrawal/bert-base-uncased_clinical-ner`):** Downloaded and executed on **CPU**. Maps `problem`, `treatment`, and `test` outputs into Agentix clinical findings, medications/treatments, and a dedicated `tests` field without overwriting deterministic negation or temporal status. **Limitation:** English-only checkpoint; French clinical text uses deterministic extraction.
+- **DenseNet-121 (`torchxrayvision` `densenet121-res224-all`):** Downloaded and executed on **CPU** against a synthetic phantom chest X-ray, returning raw uncalibrated scores across 18 supported pathologies. **Limitations:** Scores are uncalibrated (not clinical probabilities), synthetic phantom inference does not establish diagnostic accuracy, `Grad-CAM` is `False`, and CT/MRI/nnU-Net models report `inference_status="unavailable"`.
+- **Four Integration Configurations Verified (`test_real_models_integration.py`):** (1) Models disabled (lightweight fallback), (2) ClinicalBERT enabled, (3) DenseNet-121 enabled, and (4) Both models enabled — all passing within the **46-test** suite run on `2026-12-10` (`.\.venv\Scripts\pytest.exe -v`).
+- **Evidence & Maturity Separation:**
+  - **Implemented:** `TOOL_01`–`TOOL_08`, LangGraph HITL workflow, Blueprint UI, optional ClinicalBERT & DenseNet-121 pipelines.
+  - **Tested:** 46 automated pytest tests (9 test files), frontend `tsc -b && vite build`, and live browser Scenario `P001`.
+  - **Real-model inference demonstrated:** CPU inference for `samrawal/bert-base-uncased_clinical-ner` (English) and `densenet121-res224-all` (synthetic phantom X-ray).
+  - **Dataset-based evaluation:** **Not yet performed** (no benchmark on MIMIC-IV-ED, CheXpert, or institutional ED cohorts).
+  - **Clinical validation:** **Not yet performed** (requires prospective/retrospective clinical study, radiologist/clinician review, and regulatory assessment).
 
 ---
 
@@ -80,13 +91,13 @@ To move from this **prototype MVP** to live Emergency Department operation, the 
 4. **Distributed Alerting & SLAs:** Replace in-process `ACTIVE_ALERTS` with Redis Pub/Sub / Kafka / RabbitMQ, true server-push WebSockets/SSE, hospital pager/nurse-call integration, and unacknowledged-alert timeout escalation.
 
 ### Priority 2 — Clinical Intelligence & Model Upgrades
-5. **Hospital-Approved Knowledge Base & Semantic RAG:** Replace the 4 synthetic JSON protocols with institution-signed protocols (ESI/CTAS/MTS + local pathways) and upgrade TF-IDF to hybrid BM25 + biomedical dense embeddings (`SapBERT`/`PubMedBERT` + `pgvector`/`Qdrant`) + reranking.
-6. **Clinical NLP & Compliant LLM Hosting:** Add SNOMED-CT/ICD-10/RxNorm normalization, multilingual support, prompt-injection sanitization on notes, and HIPAA BAA-covered or on-prem VPC LLM hosting (`vLLM`/`Ollama`).
-7. **Standardized Vitals & Validated Risk Models:** Add unit conversion (°F ↔ °C, kg/lb), full pediatric/pregnancy reference ranges, validated clinical scores (NEWS2, qSOFA, HEART), and ML risk models trained and externally validated on real de-identified ED datasets (e.g., MIMIC-IV-ED) with subgroup fairness/calibration audits.
-8. **Production Medical Imaging (`TOOL_03`):** Integrate DICOMweb/PACS (`pydicom`), PHI metadata scrubbing, and cleared/validated MONAI/PyTorch models served asynchronously so urgent triage is never delayed.
+5. **Hospital-Approved Knowledge Base & Vector Store:** Replace the 4 synthetic JSON protocols with institution-signed protocols (ESI/CTAS/MTS + local pathways) and back the existing hybrid BM25 + biomedical embeddings with a persistent vector store (`pgvector`/`Qdrant`) + cross-encoder reranking.
+6. **Compliant LLM Hosting & Security:** Add prompt-injection sanitization on clinical notes and HIPAA BAA-covered or on-prem VPC LLM hosting (`vLLM`/`Ollama`).
+7. **Clinical Dataset Evaluation & GPU Verification:** Train and externally validate risk models on real de-identified ED datasets (e.g., MIMIC-IV-ED) with subgroup fairness/calibration audits, and verify CUDA/GPU inference throughput.
+8. **Production Medical Imaging (`TOOL_03`):** Connect a live hospital PACS/DICOMweb server with PHI metadata scrubbing, cleared/validated models, and radiologist review workflows.
 
 ### Priority 3 — Interoperability, Compliance & Rollout
-9. **EHR Integration:** Implement HL7 FHIR R4 (`Patient`, `Encounter`, `Observation`, `Condition`, `AllergyIntolerance`, `DocumentReference`) and HL7v2 bedside monitor feeds.
+9. **Live Hospital EHR & Monitor Feeds:** Connect the existing FHIR R4 / HL7v2 parsers to live hospital EHR endpoints and bedside monitor streams.
 10. **Regulatory & Human Factors:** Address FDA CDS/SaMD, EU MDR, and EU AI Act requirements (ISO 14971 risk management, HIPAA/GDPR DPIA, ED clinician usability testing against alert fatigue/automation bias).
 11. **Phased Clinical Rollout:** Execute **(1)** Retrospective 1,000+ case benchmark → **(2)** Silent Shadow Mode alongside live ED triage → **(3)** Controlled single-zone pilot with mandatory HITL → **(4)** Monitored production with OpenTelemetry/Prometheus drift and override tracking.
 
