@@ -9,16 +9,16 @@
 **All 8 tools (`TOOL_01`–`TOOL_08`) are implemented** in `backend/app/tools/`, wired into the single-orchestrator LangGraph workflow (`backend/app/agents/workflow.py`), and exposed with typed Pydantic input/output schemas and LangChain `@tool` wrappers.
 
 > **MVP Implementation Scope:**  
-> - **Core MVP tools (`TOOL_01`, `TOOL_02`, `TOOL_04`, `TOOL_05`, `TOOL_06`, `TOOL_07`, `TOOL_08`)** run end-to-end (`TOOL_04` uses TF-IDF cosine similarity over the 4 synthetic JSON protocols in `knowledge_base/`, and `TOOL_05` combines deterministic clinical rules with a calibrated `scikit-learn` `LogisticRegression` prototype model).  
+> - **Core MVP tools (`TOOL_01`, `TOOL_02`, `TOOL_04`, `TOOL_05`, `TOOL_06`, `TOOL_07`, `TOOL_08`)** run end-to-end: `TOOL_01` performs bilingual (EN/FR) Clinical NER + `SNOMED-CT`/`ICD-10-CM`/`RxNorm` normalization; `TOOL_04` uses Hybrid Okapi BM25 + Biomedical Concept Embeddings + RRF over `knowledge_base/`; `TOOL_05` uses standardized `NEWS2` + `qSOFA` + deterministic red-flag rules (with an external dataset calibration/validation pipeline in `scripts/train_risk_model.py`).  
 > - **Optional `TOOL_03` (`Medical Image Analyzer`)** is implemented as a **safe MVP boundary**: it validates supported image formats and file existence and enforces preliminary radiology disclaimers, without attaching a PyTorch/MONAI diagnostic CV model yet.
 
 | ID | Tool Name | Priority | Status | Source File |
 | :--- | :--- | :--- | :--- | :--- |
-| `TOOL_01` | Medical NLP Extractor | Core | Implemented (Deterministic + Optional LLM) | `backend/app/tools/medical_nlp_tool.py` |
+| `TOOL_01` | Medical NLP Extractor | Core | Implemented (Clinical NER + SNOMED/ICD-10/RxNorm + Optional LLM) | `backend/app/tools/medical_nlp_tool.py` |
 | `TOOL_02` | Vital Signs Analyzer | Core | Implemented (100% Deterministic) | `backend/app/tools/vital_signs_tool.py` |
 | `TOOL_03` | Medical Image Analyzer | Optional | Implemented (MVP Format/Safety Boundary) | `backend/app/tools/medical_image_tool.py` |
-| `TOOL_04` | Medical Knowledge Retrieval | Core | Implemented (Local TF-IDF RAG) | `backend/app/tools/medical_rag_tool.py` |
-| `TOOL_05` | Clinical Risk Assessment Engine | Core | Implemented (Hybrid Rules + Logistic Regression) | `backend/app/tools/risk_assessment_tool.py` |
+| `TOOL_04` | Medical Knowledge Retrieval | Core | Implemented (Hybrid BM25 + Biomedical Embeddings + RRF) | `backend/app/tools/medical_rag_tool.py` |
+| `TOOL_05` | Clinical Risk Assessment Engine | Core | Implemented (NEWS2 + qSOFA + Guardrails + External ML Loader) | `backend/app/tools/risk_assessment_tool.py` |
 | `TOOL_06` | Patient Record Manager | Persistence | Implemented (Async SQLAlchemy + Audit) | `backend/app/tools/patient_record_tool.py` |
 | `TOOL_07` | Triage Report Generator | Core | Implemented (Jinja2 + Pydantic + Synthesis) | `backend/app/tools/report_generator_tool.py` |
 | `TOOL_08` | Clinical Escalation & Notification | Core (Safety) | Implemented (Deterministic Guardrail Trigger) | `backend/app/tools/escalation_tool.py` |
@@ -124,7 +124,7 @@
 ### `TOOL_04` — Medical Knowledge Retrieval (RAG)
 - **File:** `backend/app/tools/medical_rag_tool.py` (backed by `embedding_service.py` and `medical_protocol_service.py`)
 - **When the Agent Invokes It:** `orchestrator_node` routes to `rag_node` once clinical context (`extracted_nlp`, `vital_signs_analysis`, or `reported_symptoms`) is available and `retrieved_protocols` is `None`.
-- **Operations:** Searches indexed JSON documents in `knowledge_base/` using TF-IDF cosine similarity and returns matching passages with document IDs, versions, and approval status (`approved_protocol` vs `reference_guideline`).
+- **Operations:** Searches indexed JSON documents in `knowledge_base/` using Hybrid **Okapi BM25 + Biomedical Concept Embeddings + Reciprocal Rank Fusion (RRF)** (`hybrid_bm25_biomedical_embeddings`) and returns matching passages with document IDs, versions, and approval status (`approved_protocol` vs `reference_guideline`).
 - **Example Input (`MedicalRAGInput` — Scenario `P001`):**
   ```json
   {
@@ -148,9 +148,9 @@
 ---
 
 ### `TOOL_05` — Clinical Risk Assessment Engine
-- **File:** `backend/app/tools/risk_assessment_tool.py`
+- **File:** `backend/app/tools/risk_assessment_tool.py` (backed by `clinical_scores_service.py`, `risk_model_service.py`, and `scripts/train_risk_model.py`)
 - **When the Agent Invokes It:** `orchestrator_node` routes to `risk_node` when clinical context exists and `risk_assessment` is `None`.
-- **Operations:** Evaluates deterministic clinical red-flag rules (`evaluate_clinical_guardrails`), applies a calibrated `scikit-learn` `LogisticRegression` prototype score only when both `heart_rate` and `oxygen_saturation` are present, flags insufficient evidence when vitals are missing, and always sets `assessment="requires_professional_review"`.
+- **Operations:** Computes standardized **NEWS2** and **qSOFA** scores over documented vitals without imputing missing values, evaluates deterministic red-flag rules (`evaluate_clinical_guardrails`), optionally runs an externally validated ML model artifact if present (`validated_risk_model.joblib`), flags insufficient evidence when parameters are missing, and always sets `assessment="requires_professional_review"`.
 - **Example Input (`RiskAssessmentInput` — Scenario `P001`):**
   ```json
   {
@@ -173,12 +173,17 @@
       "RED_FLAG_TACHYCARDIA_WITH_CARDIOPULMONARY_SYMPTOMS"
     ],
     "insufficient_evidence_flags": [
+      "NEWS2 incomplete (missing: respiratory_rate, blood_pressure_systolic, body_temperature)",
       "Missing vital measurements: Blood pressure, Temperature, Respiratory rate"
     ],
     "proposed_acuity_band": "immediate_urgent_review_proposed",
-    "risk_score": 0.8237,
+    "news2_score": 5,
+    "news2_risk_band": "medium",
+    "qsofa_score": null,
+    "risk_score": null,
+    "model_status": "clinical_rules_and_news2_only",
     "assessment": "requires_professional_review",
-    "model_version": "hybrid-rules-lr-v1",
+    "model_version": "news2-qsofa-guardrails-v1",
     "rule_set_version": "ed-redflags-v1.0"
   }
   ```

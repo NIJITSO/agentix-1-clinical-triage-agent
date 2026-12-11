@@ -121,11 +121,11 @@ flowchart TD
 
 | ID | Tool Name | File | Purpose & Behavior |
 | :--- | :--- | :--- | :--- |
-| **TOOL_01** | **Medical NLP Extractor** | `backend/app/tools/medical_nlp_tool.py` | Extracts reported symptoms, negated symptoms (e.g., *"denies fever"*), duration, anatomical locations, medical history, medications, allergies, warning signs, uncertainty markers, and missing info. Uses deterministic clinical pattern matching plus optional LLM enrichment when an API key is configured. |
+| **TOOL_01** | **Medical NLP Extractor** | `backend/app/tools/medical_nlp_tool.py` | Bilingual (EN/FR) Clinical NER & terminology normalization (`SNOMED-CT`, `ICD-10-CM`, `RxNorm`) extracting symptoms, negations, duration, anatomy, history, medications, allergies, warning signs, and uncertainty markers, with optional OpenAI/Gemini/Ollama LLM NER enrichment. |
 | **TOOL_02** | **Vital Signs Analyzer** | `backend/app/tools/vital_signs_tool.py` | **100% deterministic.** Validates numerical plausibility (e.g., rejects implausible HR like `500` or diastolic BP >= systolic BP), compares against age-adjusted ranges (infant, child, adult), identifies abnormal findings/alerts, and explicitly lists unavailable (`null`) measurements without ever imputing them. |
 | **TOOL_03** | **Medical Image Analyzer** | `backend/app/tools/medical_image_tool.py` | **Optional MVP boundary.** Validates supported medical image extensions (`.png`, `.jpg`, `.jpeg`, `.dcm`, `.dicom`) and file availability, returning safe preliminary status and limitations. Automatically deferred if urgent clinical escalation is triggered so imaging never delays critical care. |
-| **TOOL_04** | **Medical Knowledge Retrieval** | `backend/app/tools/medical_rag_tool.py` | Queries `knowledge_base/` using TF-IDF cosine-similarity search (`embedding_service.py` + `medical_protocol_service.py`) and returns grounded passages, document IDs, versions, and approval status (`approved_protocol` vs `reference_guideline`). |
-| **TOOL_05** | **Clinical Risk Assessment Engine** | `backend/app/tools/risk_assessment_tool.py` | Combines deterministic clinical red-flag rules with an advisory `scikit-learn` `LogisticRegression` prototype model. Skips statistical scoring and flags insufficient evidence if core vitals (HR / SpO2) are missing. Always returns `assessment="requires_professional_review"`. |
+| **TOOL_04** | **Medical Knowledge Retrieval** | `backend/app/tools/medical_rag_tool.py` | Hybrid **Okapi BM25 + Biomedical Concept Embeddings + Reciprocal Rank Fusion (RRF)** (`embedding_service.py` + `medical_protocol_service.py`) over `knowledge_base/`, returning grounded passages, document IDs, versions, and approval status. |
+| **TOOL_05** | **Clinical Risk Assessment Engine** | `backend/app/tools/risk_assessment_tool.py` | Standardized **NEWS2** + **qSOFA** clinical scoring + deterministic red-flag rules, with optional externally validated ML model loading (`scripts/train_risk_model.py` + `risk_model_service.py`). Never imputes missing vitals and always returns `assessment="requires_professional_review"`. |
 | **TOOL_06** | **Patient Record Manager** | `backend/app/tools/patient_record_tool.py` | Reads prior patient encounter history at intake and writes validated reports, tool traces, and human decisions to SQLAlchemy (`encounters` and `audit_logs` tables). |
 | **TOOL_07** | **Triage Report Generator** | `backend/app/tools/report_generator_tool.py` | Uses Jinja2 + Pydantic + bounded LLM/template synthesis to assemble an explainable `ClinicalTriageReport` containing symptoms, observations, warning signs, missing info, contradictions, protocol citations, tool failures, and `validation_status="pending_human_review"`. |
 | **TOOL_08** | **Clinical Escalation & Notification** | `backend/app/tools/escalation_tool.py` | Dispatches immediate alerts (`CRITICAL` / `HIGH` / `MODERATE`) with evidence and audit references when deterministic safety rules trigger, surfacing them in the API (`/api/triage/alerts`, `/api/triage/ws/alerts`) and UI Alert Panel. |
@@ -286,7 +286,7 @@ Open the Vite URL shown in the terminal (default `http://localhost:5173`). Vite 
 ```powershell
 .\.venv\Scripts\pytest.exe -v
 ```
-Covers all 19 unit and integration tests across tools, deterministic guardrails, conditional tool selection, FastAPI endpoints, `P001` end-to-end execution, HITL loop-back, and simulated tool failures.
+Covers all 23 unit and integration tests across Clinical NER/terminology normalization (EN/FR), vital signs, hybrid BM25+biomedical RAG, NEWS2/qSOFA risk scoring, deterministic guardrails, conditional tool selection, FastAPI endpoints, `P001` end-to-end execution, HITL loop-back, and simulated tool failures.
 
 ### Frontend Type-Check & Production Bundle
 ```powershell

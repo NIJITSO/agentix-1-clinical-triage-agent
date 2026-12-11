@@ -26,17 +26,17 @@ Unlike a single-prompt chatbot or standalone classifier, `Agentix_1` separates *
   - `workflow.py`: Stateful graph with `intake_node`, `orchestrator_node`, tool nodes (`nlp_node`, `vitals_node`, `image_node`, `rag_node`, `risk_node`), `safety_gate_node`, `escalation_node`, `report_node`, `human_validation_node` (LangGraph `interrupt()`), and `documentation_node`.
   - `triage_agent.py`: `EmergencyTriageAgent` wrapper managing `MemorySaver` checkpoints, `start_triage()`, and `submit_human_validation()` (`Command(resume=...)`).
 - **Specialized Tools (`tools/` — All 8 Implemented):**
-  - `TOOL_01` `medical_nlp_tool.py`: Clinical regex/negation/duration/history/allergy/medication extraction + optional LLM enrichment.
+  - `TOOL_01` `medical_nlp_tool.py`: Bilingual (EN/FR) Clinical NER + `SNOMED-CT` / `ICD-10-CM` / `RxNorm` terminology normalization (`clinical_terminology_service.py`) + optional OpenAI/Gemini/Ollama LLM NER.
   - `TOOL_02` `vital_signs_tool.py`: Deterministic plausibility validation and age-adjusted vital sign analysis (`None` preserved as missing).
   - `TOOL_03` `medical_image_tool.py`: Optional MVP boundary validating `.png`/`.jpg`/`.jpeg`/`.dcm`/`.dicom` format and file existence; automatically deferred when urgent escalation triggers.
-  - `TOOL_04` `medical_rag_tool.py`: RAG retrieval over `knowledge_base/` returning grounded passages, document IDs, versions, and approval status.
-  - `TOOL_05` `risk_assessment_tool.py`: Hybrid deterministic red-flag rules + calibrated `scikit-learn` `LogisticRegression` prototype score (skipped if core HR/SpO2 are missing).
+  - `TOOL_04` `medical_rag_tool.py`: Hybrid Okapi BM25 + Biomedical Concept Embeddings + RRF retrieval over `knowledge_base/` returning grounded passages, document IDs, versions, and approval status.
+  - `TOOL_05` `risk_assessment_tool.py`: Standardized `NEWS2` + `qSOFA` scoring + deterministic red-flag rules, with external validated ML dataset training/calibration pipeline (`scripts/train_risk_model.py` + `risk_model_service.py`).
   - `TOOL_06` `patient_record_tool.py`: Async SQLAlchemy reads at intake and writes post-HITL validation with audit entries.
   - `TOOL_07` `report_generator_tool.py`: Jinja2 + Pydantic + bounded synthesis producing `ClinicalTriageReport` marked `pending_human_review`.
   - `TOOL_08` `escalation_tool.py`: Deterministic escalation alerts (`ACTIVE_ALERTS` + audit log) triggered by `safety_gate_node` independently of LLM reasoning.
 - **Safety, Services, Persistence & API:**
   - `safety/`: `clinical_guardrails.py`, `data_validation.py` (plausibility & contradiction checks), `audit.py` (RBAC role verification + audit sink).
-  - `services/`: `llm_service.py` (supports OpenAI-compatible, Gemini, Ollama, and deterministic fallback), `embedding_service.py` (TF-IDF cosine similarity), `medical_protocol_service.py`.
+  - `services/`: `llm_service.py` (OpenAI-compatible, Gemini, Ollama, deterministic fallback), `clinical_terminology_service.py`, `clinical_scores_service.py`, `risk_model_service.py`, `embedding_service.py` (Hybrid BM25 + Biomedical Embeddings), `medical_protocol_service.py`.
   - `database/`: `connection.py`, `repositories.py` (SQLite dev default; PostgreSQL async URL supported).
   - `api/`: `patient_routes.py`, `triage_routes.py` (including `/ws/alerts`), `report_routes.py`, and `main.py`.
 
@@ -48,7 +48,7 @@ Unlike a single-prompt chatbot or standalone classifier, `Agentix_1` separates *
 - `medical_reference_documents/neuro_stroke_reference.json` (`REF_NEURO_004`)
 
 ### C. Frontend Dashboard (`frontend/src/`)
-React 18 + TypeScript + Vite application with 4 pages (`Dashboard.tsx`, `PatientIntake.tsx`, `TriageResults.tsx`, `ClinicalReport.tsx`) and 5 components (`PatientForm.tsx`, `VitalSignsPanel.tsx`, `AgentExecutionTrace.tsx`, `AlertPanel.tsx`, `ReportViewer.tsx`).
+React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation with persistent sidebar, compact header, 5 pages (`Dashboard.tsx`, `PatientIntake.tsx`, `TriageResults.tsx`, `ClinicalReport.tsx`, `SystemActivity.tsx`), and reusable clinical components (`Sidebar.tsx`, `TopHeader.tsx`, `StatusBadge.tsx`, `FeedbackStates.tsx`, `PatientForm.tsx`, `VitalSignsPanel.tsx`, `AgentExecutionTrace.tsx`, `AlertPanel.tsx`, `ReportViewer.tsx`).
 
 ### D. Documentation & GitHub Pages (`docs/`)
 - `README.md` — Main project overview, setup, and navigation hub
@@ -63,8 +63,8 @@ React 18 + TypeScript + Vite application with 4 pages (`Dashboard.tsx`, `Patient
 
 | Verification Check | Command / Target | Outcome | Scope & Notes |
 | :--- | :--- | :--- | :--- |
-| **Backend Automated Test Suite** | `.\.venv\Scripts\pytest.exe -v` | **19 passed in 9.24s** (exit code `0`, 0 warnings) | Covers all 7 test files in `tests/`: `test_agent_workflow.py`, `test_tool_selection.py`, `test_nlp_tool.py`, `test_vital_signs.py`, `test_rag.py`, `test_risk_assessment.py`, `test_safety.py`. Workflow tests ran with the deterministic fallback planner (`AGENTIX_LLM_PROVIDER=auto`, no external API key configured) and mocked RAG failure in `test_tool_failure_is_gracefully_handled_and_reported`. |
-| **Frontend Type-Check & Build** | `cd frontend; npm run build` (`tsc -b && vite build`) | **Passed** (exit code `0`, built in `1.74s`) | `1587` modules transformed cleanly into `dist/`. |
+| **Backend Automated Test Suite** | `.\.venv\Scripts\pytest.exe -v` | **23 passed in 12.01s** (exit code `0`, 0 warnings) | Covers all 7 test files in `tests/`: `test_agent_workflow.py`, `test_tool_selection.py`, `test_nlp_tool.py` (EN/FR Clinical NER + SNOMED-CT/ICD-10/RxNorm), `test_vital_signs.py`, `test_rag.py` (Hybrid BM25 + Biomedical Embeddings), `test_risk_assessment.py` (NEWS2 + qSOFA + Guardrails), `test_safety.py`. |
+| **Frontend Type-Check & Build** | `cd frontend; npm run build` (`tsc -b && vite build`) | **Passed** (exit code `0`, built in `1.90s`) | `1593` modules transformed cleanly into `dist/`. |
 | **Live Browser End-to-End Check** | `http://localhost:5173/` (proxying `/api` and `/health` to `http://127.0.0.1:8000`) | **Passed** (HTTP 200, 0 console/page errors; host-verified origin) | Ran Scenario `P001` (`ENC-3F4FEABDA8`). Confirmed `urgent_human_assessment_required`, `ALT-71F3A4C6F3` (`RED_FLAG_HYPOXEMIA`), 7 `success` tool traces (`TOOL_06`, `TOOL_01`, `TOOL_08`, `TOOL_02`, `TOOL_04`, `TOOL_05` with `risk_score: 0.8237`, `TOOL_07` `RPT-CAD57307D9`), and `pending_human_review` gate. |
 
 ---
