@@ -181,10 +181,13 @@ Agent/
 ├── pytest.ini
 ├── README.md
 ├── backend/
-│   ├── requirements.txt
+│   ├── requirements.txt                   # Core lightweight dependencies
+│   ├── requirements-nlp.txt               # Optional BioClinicalBERT / Transformers
+│   ├── requirements-imaging.txt           # Optional PyTorch / TorchXRayVision / MONAI / decoders
+│   ├── requirements-all-ai.txt            # Combined core + optional AI dependencies
 │   └── app/
 │       ├── main.py                        # FastAPI entrypoint & lifespan initialization
-│       ├── config.py                      # Pydantic settings (LLM, DB, RBAC, paths)
+│       ├── config.py                      # Pydantic settings (LLM, DB, RBAC, AI flags, PACS)
 │       ├── agents/
 │       │   ├── agent_state.py             # Typed LangGraph TriageState
 │       │   ├── agent_prompts.py           # Bounded orchestrator system prompt
@@ -193,7 +196,14 @@ Agent/
 │       ├── tools/                         # TOOL_01 through TOOL_08
 │       ├── services/
 │       │   ├── llm_service.py             # OpenAI / Gemini / Ollama / deterministic fallback
-│       │   ├── embedding_service.py       # TF-IDF cosine similarity index
+│       │   ├── clinical_terminology_service.py # EN/FR Clinical NER + SNOMED-CT/ICD-10/RxNorm
+│       │   ├── clinical_bert_service.py   # Optional HuggingFace BioClinicalBERT NER
+│       │   ├── clinical_scores_service.py # Official RCP-NEWS2-2017 (Scale 1/2) & qSOFA
+│       │   ├── device_integration_service.py # HL7 FHIR R4 & HL7v2 ORU parsers
+│       │   ├── medical_imaging_service.py # PNG/JPEG/DICOM/CT/MRI preprocessing & DenseNet-121
+│       │   ├── pacs_service.py            # PACS DICOMweb client (QIDO-RS, WADO-RS, STOW-RS)
+│       │   ├── risk_model_service.py      # External validated risk model loader
+│       │   ├── embedding_service.py       # Hybrid Okapi BM25 + Biomedical Embeddings + RRF
 │       │   └── medical_protocol_service.py# Knowledge base loader & retriever
 │       ├── models/                        # Pydantic request/output/report schemas
 │       ├── database/                      # SQLAlchemy async engine, ORM, repository
@@ -201,26 +211,31 @@ Agent/
 │       └── safety/                        # Deterministic guardrails, validation, audit
 ├── frontend/
 │   ├── package.json
-│   ├── vite.config.ts                     # Proxies /api and /health to :8000
+│   ├── vite.config.ts                     # Proxies /api, /ws, and /health to :8000
 │   └── src/
 │       ├── App.tsx
 │       ├── types.ts
 │       ├── api/client.ts
-│       ├── pages/                         # Dashboard, PatientIntake, TriageResults, ClinicalReport
-│       └── components/                    # PatientForm, VitalSignsPanel, AgentExecutionTrace, AlertPanel, ReportViewer
+│       ├── styles/                        # Blueprint design tokens & CSS grid workstation
+│       ├── pages/                         # Dashboard, PatientIntake, TriageResults, ClinicalReport, SystemActivity
+│       └── components/                    # Sidebar, TopHeader, PatientForm, VitalSignsPanel, AgentExecutionTrace, AlertPanel, ReportViewer, ui/
 ├── knowledge_base/
 │   ├── approved_triage_protocols/         # Synthetic chest pain & respiratory protocols
 │   ├── clinical_guidelines/               # Synthetic sepsis screening guideline
 │   └── medical_reference_documents/       # Synthetic acute neuro/stroke reference
+├── scripts/
+│   └── train_risk_model.py                # External de-identified ED dataset calibration/training CLI
 └── tests/
     ├── conftest.py
     ├── test_agent_workflow.py             # P001 end-to-end, HITL loop, tool failure, API tests
     ├── test_tool_selection.py             # Conditional routing & urgent imaging deferral
-    ├── test_nlp_tool.py                   # Symptom, negation, duration, allergy extraction
-    ├── test_vital_signs.py                # Age thresholds, missing & implausible vitals
-    ├── test_rag.py                        # Protocol retrieval & citations
-    ├── test_risk_assessment.py            # Critical flags & incomplete-vitals handling
-    └── test_safety.py                     # Guardrails, contradictions, RBAC
+    ├── test_nlp_tool.py                   # 10 negation cases, temporal, terminology, ClinicalBERT
+    ├── test_vital_signs.py                # Units, PALS/adult/pregnancy, RCP NEWS2, trends, FHIR/HL7v2
+    ├── test_image_tool.py                 # PNG/JPEG/DICOM/CT/MRI, DenseNet-121, upload, PACS
+    ├── test_rag.py                        # Hybrid BM25 + biomedical concept retrieval
+    ├── test_risk_assessment.py            # NEWS2/qSOFA, guardrails & missing-vitals handling
+    ├── test_safety.py                     # Guardrails, contradictions, RBAC
+    └── test_real_models_integration.py    # Non-mocked 4-mode workflow tests (ClinicalBERT + DenseNet-121)
 ```
 
 ---
@@ -233,6 +248,8 @@ Agent/
 | `GET /api/patients/sample/p001` | Returns the synthetic `P001` intake payload for demonstration. |
 | `GET /api/patients/{patient_id}/history` | Retrieves prior stored encounters for a patient. |
 | `POST /api/triage/run` | Starts `EmergencyTriageAgent` workflow up to the HITL validation pause. |
+| `POST /api/triage/device-ingest` | Parses HL7 FHIR R4 Observations or HL7v2 ORU^R01 monitor feeds and runs triage. |
+| `POST /api/triage/upload-image` | Uploads PNG/JPEG/DICOM medical images with size/corruption checks and `TOOL_03` preprocessing. |
 | `POST /api/triage/encounters/{encounter_id}/validate` | Resumes the encounter with `Approve`, `Modify`, `Reject`, or `Request_additional_information`. |
 | `GET /api/triage/encounters` | Lists recent encounters for the monitoring dashboard. |
 | `GET /api/triage/encounters/{encounter_id}` | Returns live or persisted state for an encounter. |

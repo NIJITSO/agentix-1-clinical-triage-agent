@@ -142,7 +142,7 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
 ---
 
 ### Use Case 6: Non-Urgent Optional Medical Imaging (`TOOL_03`)
-- **Non-Urgent Case:** `reported_symptoms = ["Ankle sprain"]`, normal vitals, `image_references = [{"image_path": "ankle.png", "image_type": "X-ray"}]`. `TOOL_03` runs format/existence validation and attaches preliminary-review disclaimers.
+- **Non-Urgent Case:** `reported_symptoms = ["Ankle sprain"]`, normal vitals, `image_references = [{"image_path": "ankle.png", "image_type": "X-ray"}]`. `TOOL_03` runs PNG/JPEG/DICOM preprocessing (orientation correction, aspect-ratio-preserved resize, intensity normalization) and optional `DenseNet-121` (`densenet121-res224-all`) when enabled, while always requiring radiologist review.
 - **Urgent Case:** Same image attached to a hypoxemic chest-pain patient (`SpO2 = 90%`). Because `escalation_triggered` is `True`, the orchestrator **defers `TOOL_03`** so urgent escalation is never delayed.
 
 ---
