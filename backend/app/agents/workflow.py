@@ -323,7 +323,15 @@ async def image_node(state: TriageState) -> dict[str, Any]:
                     started_at=started,
                     completed_at=completed,
                     input_summary=first_ref,
-                    output_summary={"analysis_status": out.analysis_status, "limitations": out.limitations},
+                    output_summary={
+                        "analysis_status": out.analysis_status,
+                        "selected_pipeline": out.selected_pipeline,
+                        "model_backend": out.model_backend,
+                        "preprocessing_summary": out.preprocessing_summary,
+                        "dicom_metadata": out.dicom_metadata,
+                        "requires_radiologist_review": out.requires_radiologist_review,
+                        "limitations": out.limitations,
+                    },
                 )
             ],
         }

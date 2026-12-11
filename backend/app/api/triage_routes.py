@@ -1,20 +1,55 @@
 """Triage workflow orchestration, HITL validation, and alert routes."""
 
 import json
+from pathlib import Path
 from typing import Any, Literal, Optional
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from uuid import uuid4
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.triage_agent import triage_agent
+from app.config import PROJECT_ROOT
 from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import HumanValidationAction
 from app.services.device_integration_service import parse_fhir_observation_bundle, parse_hl7v2_oru_message
 from app.tools.escalation_tool import ACTIVE_ALERTS
+from app.tools.medical_image_tool import SUPPORTED_IMAGE_EXTENSIONS, MedicalImageInput, run_medical_image_analyzer
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
+UPLOADS_DIR = PROJECT_ROOT / "backend" / "uploads"
+
+
+@router.post("/upload-image")
+async def upload_medical_image(
+    file: UploadFile = File(...),
+    image_type: Literal["X-ray", "CT", "MRI", "Other"] = "X-ray",
+    clinical_context: Optional[str] = None,
+) -> dict:
+    """Upload a PNG/JPEG/DICOM medical image, preprocess it, and return TOOL_03 metadata & path."""
+    filename = Path(file.filename or "upload.bin").name
+    ext = Path(filename).suffix.lower()
+    if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported image extension '{ext}'. Supported: {sorted(SUPPORTED_IMAGE_EXTENSIONS)}",
+        )
+
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = UPLOADS_DIR / f"{uuid4().hex[:10]}_{filename}"
+    content = await file.read()
+    dest.write_bytes(content)
+
+    analysis = run_medical_image_analyzer(
+        MedicalImageInput(
+            image_path=str(dest),
+            image_type=image_type,
+            clinical_context=clinical_context,
+        )
+    )
+    return {"image_path": str(dest), "analysis": analysis.model_dump()}
 
 
 class DeviceIngestRequest(BaseModel):

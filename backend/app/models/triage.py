@@ -95,8 +95,16 @@ class MedicalImageAnalysisOutput(BaseModel):
     """TOOL_03 optional structured output."""
 
     image_type: Optional[str] = None
+    selected_pipeline: Optional[str] = None
+    model_backend: str = "preprocessing_only_no_cv_weights_installed"
+    dicom_metadata: dict[str, Any] = Field(default_factory=dict)
+    preprocessing_summary: dict[str, Any] = Field(default_factory=dict)
+    abnormality_predictions: list[dict[str, Any]] = Field(default_factory=list)
     candidate_findings: list[str] = Field(default_factory=list)
+    heatmap_available: bool = False
+    heatmap_base64: Optional[str] = None
     model_confidence: Optional[float] = None
+    requires_radiologist_review: bool = True
     limitations: list[str] = Field(default_factory=list)
     analysis_status: Literal["completed", "skipped", "failed"] = "completed"
     preliminary_notice: str = (
