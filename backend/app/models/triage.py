@@ -85,6 +85,7 @@ class NLPExtractionOutput(BaseModel):
     medical_history: list[str] = Field(default_factory=list)
     medications: list[str] = Field(default_factory=list)
     allergies: list[str] = Field(default_factory=list)
+    tests: list[str] = Field(default_factory=list)
     symptom_onset: Optional[str] = None
     symptom_duration: Optional[str] = None
     warning_signs: list[str] = Field(default_factory=list)

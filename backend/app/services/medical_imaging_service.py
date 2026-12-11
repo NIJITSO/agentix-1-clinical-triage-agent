@@ -372,12 +372,17 @@ class MedicalImagingModelRunner:
                 preds = self._cxr_model(inp)[0].detach().cpu().numpy()
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-            predictions = [
-                {"abnormality": label, "raw_score": round(float(prob), 4)}
-                for label, prob in zip(self._cxr_labels, preds)
-                if label and float(prob) >= 0.5
-            ]
-            top_score = round(float(np.max(preds)), 4) if len(preds) else None
+            all_scores = sorted(
+                [
+                    {"abnormality": label, "raw_score": round(float(prob), 4)}
+                    for label, prob in zip(self._cxr_labels, preds)
+                    if label
+                ],
+                key=lambda x: x["raw_score"],
+                reverse=True,
+            )
+            predictions = [p for p in all_scores if p["raw_score"] >= 0.5]
+            top_score = all_scores[0]["raw_score"] if all_scores else None
             return (
                 f"torchxrayvision:{checkpoint}",
                 predictions,

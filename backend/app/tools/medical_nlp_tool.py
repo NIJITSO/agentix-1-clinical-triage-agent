@@ -255,6 +255,11 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
 
     merged_entities: list[NormalizedClinicalEntity] = list(baseline.normalized_entities)
     existing_keys = {(e.canonical_term.lower(), e.entity_type, e.negated) for e in merged_entities}
+    negated_or_past_terms = {
+        e.canonical_term.lower()
+        for e in merged_entities
+        if e.negated or e.temporal_status in ("historical", "resolved")
+    }
     model_disagreement = False
 
     def _merge_list(
@@ -264,6 +269,7 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
         negated: bool = False,
         temporal_status: str = "unknown",
         model_score: Optional[float] = None,
+        span_only_model: bool = False,
     ) -> list[str]:
         nonlocal model_disagreement
         result = list(base_items)
@@ -274,14 +280,23 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
             norm.temporal_status = temporal_status  # type: ignore[assignment]
             if model_score is not None:
                 norm.confidence = round(float(model_score), 4)
-            # Check rule-vs-model polarity disagreement
-            opp_key = (norm.canonical_term.lower(), norm.entity_type, not norm.negated)
-            if opp_key in existing_keys:
-                model_disagreement = True
+
+            canon_lower = norm.canonical_term.lower()
+            # Never overwrite deterministic negation or historical/resolved temporal status
+            if not negated and canon_lower in negated_or_past_terms:
+                if not span_only_model:
+                    model_disagreement = True
                 continue
+
+            opp_key = (canon_lower, norm.entity_type, not norm.negated)
+            if opp_key in existing_keys:
+                if not span_only_model:
+                    model_disagreement = True
+                continue
+
             if norm.canonical_term not in result:
                 result.append(norm.canonical_term)
-            key = (norm.canonical_term.lower(), norm.entity_type, norm.negated)
+            key = (canon_lower, norm.entity_type, norm.negated)
             if key not in existing_keys:
                 existing_keys.add(key)
                 merged_entities.append(norm)
@@ -299,6 +314,7 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
     merged_meds = _merge_list(baseline.medications, llm_data.get("medications", []), "MEDICATION")
     merged_allergies = _merge_list(baseline.allergies, llm_data.get("allergies", []), "ALLERGY")
     merged_locations = _merge_list(baseline.anatomical_locations, llm_data.get("anatomical_locations", []), "ANATOMY")
+    merged_tests: list[str] = []
 
     for b_ent in bert_entities:
         grp = str(b_ent.get("entity_group", "")).upper()
@@ -307,9 +323,14 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
         if not word:
             continue
         if "TREAT" in grp or "DRUG" in grp:
-            merged_meds = _merge_list(merged_meds, [word], "MEDICATION", model_score=score)
+            merged_meds = _merge_list(merged_meds, [word], "MEDICATION", model_score=score, span_only_model=True)
+        elif "TEST" in grp:
+            if word not in merged_tests:
+                merged_tests.append(word)
         else:
-            merged_symptoms = _merge_list(merged_symptoms, [word], "SYMPTOM", model_score=score)
+            merged_symptoms = _merge_list(
+                merged_symptoms, [word], "SYMPTOM", model_score=score, span_only_model=True
+            )
 
     uncertainty_markers = list(
         dict.fromkeys(baseline.uncertainty_markers + llm_data.get("uncertainty_markers", []))
@@ -332,6 +353,7 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
         medical_history=merged_history,
         medications=merged_meds,
         allergies=merged_allergies,
+        tests=merged_tests,
         symptom_onset=baseline.symptom_onset,
         symptom_duration=baseline.symptom_duration or llm_data.get("symptom_duration"),
         warning_signs=baseline.warning_signs,
