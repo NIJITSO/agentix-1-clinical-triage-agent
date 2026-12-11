@@ -35,6 +35,21 @@ class ToolExecutionRecord(BaseModel):
     error_message: Optional[str] = None
 
 
+class NormalizedClinicalEntity(BaseModel):
+    """Structured Clinical NER span mapped to standard medical terminologies."""
+
+    surface_text: str
+    canonical_term: str
+    entity_type: Literal["SYMPTOM", "CONDITION", "MEDICATION", "ALLERGY", "ANATOMY"]
+    terminology_system: Literal["SNOMED-CT", "ICD-10-CM", "RxNorm", "UNMAPPED"]
+    concept_code: Optional[str] = None
+    negated: bool = False
+    uncertain: bool = False
+    severity: Optional[str] = None
+    start_char: Optional[int] = None
+    end_char: Optional[int] = None
+
+
 class NLPExtractionOutput(BaseModel):
     """TOOL_01 structured output."""
 
@@ -48,6 +63,8 @@ class NLPExtractionOutput(BaseModel):
     warning_signs: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
     uncertainty_markers: list[str] = Field(default_factory=list)
+    normalized_entities: list[NormalizedClinicalEntity] = Field(default_factory=list)
+    terminology_codes: dict[str, list[str]] = Field(default_factory=dict)
     confidence: Optional[float] = None
     extraction_method: str = "structured_hybrid"
 

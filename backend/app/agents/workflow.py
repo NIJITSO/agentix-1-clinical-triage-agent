@@ -194,7 +194,13 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
                     started_at=started,
                     completed_at=completed,
                     input_summary={"has_description": bool(desc), "has_notes": bool(state.get("raw_clinical_notes"))},
-                    output_summary={"symptoms": merged_symptoms, "warning_signs": out.warning_signs},
+                    output_summary={
+                        "symptoms": merged_symptoms,
+                        "warning_signs": out.warning_signs,
+                        "terminology_codes": out.terminology_codes,
+                        "normalized_entities_count": len(out.normalized_entities),
+                        "extraction_method": out.extraction_method,
+                    },
                 )
             ],
         }
