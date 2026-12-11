@@ -10,6 +10,26 @@ export type ValidationStatus =
   | 'rejected'
   | 'additional_info_requested';
 
+export interface HealthStatus {
+  status: string;
+  app_name: string;
+  version: string;
+  llm_mode: string;
+  indexed_protocol_chunks: number;
+  disclaimer: string;
+}
+
+export interface AuditEvent {
+  audit_id: string;
+  timestamp: string;
+  encounter_id: string;
+  patient_id: string;
+  actor_id: string;
+  actor_role: string;
+  event_type: string;
+  details: Record<string, unknown>;
+}
+
 export interface VitalSignsInput {
   age: number | null;
   heart_rate: number | null;
@@ -21,6 +41,12 @@ export interface VitalSignsInput {
   other_measurements?: Record<string, unknown>;
 }
 
+export interface ImageReference {
+  image_path: string;
+  image_type: 'X-ray' | 'CT' | 'MRI' | 'Other';
+  clinical_context?: string;
+}
+
 export interface PatientIntakePayload {
   patient_id: string;
   age: number | null;
@@ -30,11 +56,7 @@ export interface PatientIntakePayload {
   medical_history: string;
   reported_symptoms: string[];
   vital_signs: VitalSignsInput;
-  image_references: Array<{
-    image_path: string;
-    image_type: 'X-ray' | 'CT' | 'MRI' | 'Other';
-    clinical_context?: string;
-  }>;
+  image_references: ImageReference[];
 }
 
 export interface ToolExecutionRecord {
@@ -95,6 +117,7 @@ export interface TriageEncounterResult {
   triage_report: ClinicalTriageReport | null;
   errors: string[];
   human_decision?: Record<string, unknown> | null;
+  intake?: Record<string, unknown>;
   updated_at?: string;
 }
 

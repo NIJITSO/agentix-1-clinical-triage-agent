@@ -1,6 +1,7 @@
 import React from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { AlertOctagon, AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
 import type { EscalationAlert, SafetyStatus } from '../types';
+import { SafetyStatusBadge } from './ui/StatusBadge';
 
 interface AlertPanelProps {
   safetyStatus: SafetyStatus;
@@ -10,59 +11,71 @@ interface AlertPanelProps {
 
 export const AlertPanel: React.FC<AlertPanelProps> = ({ safetyStatus, alerts, errors = [] }) => {
   return (
-    <div className="card">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-        <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-          <ShieldAlert size={18} /> Safety & Escalation Status
-        </h3>
-        <span
-          className={`badge ${
-            safetyStatus === 'urgent_human_assessment_required'
-              ? 'badge-critical'
-              : safetyStatus === 'elevated_attention'
-              ? 'badge-warn'
-              : 'badge-ok'
-          }`}
-        >
-          {safetyStatus}
-        </span>
+    <section className="panel" aria-labelledby="safety-escalation-heading">
+      <div className="panel-header">
+        <h2 id="safety-escalation-heading" className="panel-title">
+          <ShieldAlert size={15} color={alerts.length > 0 ? 'var(--status-critical)' : 'var(--accent-secondary)'} />
+          Deterministic Safety & Escalation Layer (TOOL_08)
+        </h2>
+        <SafetyStatusBadge status={safetyStatus} />
       </div>
 
-      {alerts.length === 0 ? (
-        <p className="muted" style={{ margin: 0 }}>
-          No deterministic critical escalation alerts triggered for this view.
-        </p>
-      ) : (
-        alerts.map((alert) => (
-          <div key={alert.alert_id} className="alert-box">
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-              <span>
-                [{alert.severity}] {alert.alert_type}
-              </span>
-              <span>{alert.alert_id}</span>
+      <div className="panel-body stack-sm">
+        {alerts.length === 0 ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+            {safetyStatus === 'elevated_attention' ? (
+              <AlertTriangle size={15} color="var(--status-warning)" />
+            ) : (
+              <CheckCircle2 size={15} color="var(--status-success)" />
+            )}
+            <span>No deterministic critical escalation alerts triggered.</span>
+          </div>
+        ) : (
+          alerts.map((alert) => (
+            <div key={alert.alert_id} className="alert-banner" role="alert">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, color: '#fca5a5' }}>
+                  <AlertOctagon size={15} aria-hidden="true" />
+                  <span>
+                    [{alert.severity}] {alert.alert_type}
+                  </span>
+                </div>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                  {alert.alert_id}
+                  {alert.patient_id && alert.encounter_id
+                    ? ` · ${alert.patient_id} / ${alert.encounter_id}`
+                    : ''}
+                </span>
+              </div>
+
+              <ul style={{ margin: '8px 0', paddingLeft: 18, fontSize: 13, color: 'var(--text-primary)' }}>
+                {alert.evidence.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+
+              <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                RECIPIENT: {alert.recipient_role} · STATUS: {alert.notification_status} · AUDIT: {alert.audit_reference}
+              </div>
             </div>
-            <ul style={{ margin: '0.4rem 0', paddingLeft: '1.2rem' }}>
-              {alert.evidence.map((item, idx) => (
-                <li key={idx}>{item}</li>
+          ))
+        )}
+
+        {errors.length > 0 && (
+          <div className="alert-banner warning" role="status">
+            <div style={{ fontWeight: 600, fontSize: 12, color: '#fcd34d', marginBottom: 4 }}>
+              Tool / Workflow Failures Disclosed ({errors.length})
+            </div>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text-primary)' }}>
+              {errors.map((err, i) => (
+                <li key={i} className="mono">
+                  {err}
+                </li>
               ))}
             </ul>
-            <div className="muted" style={{ fontSize: '0.76rem' }}>
-              Recipient: {alert.recipient_role} | Status: {alert.notification_status} | Audit: {alert.audit_reference}
-            </div>
           </div>
-        ))
-      )}
-
-      {errors.length > 0 && (
-        <div style={{ marginTop: '0.75rem' }}>
-          <strong style={{ color: '#991b1b', fontSize: '0.85rem' }}>Tool / Workflow Errors Reported:</strong>
-          <ul style={{ margin: '0.3rem 0', paddingLeft: '1.2rem', color: '#991b1b', fontSize: '0.85rem' }}>
-            {errors.map((err, i) => (
-              <li key={i}>{err}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </section>
   );
 };

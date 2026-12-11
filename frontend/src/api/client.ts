@@ -1,5 +1,7 @@
 import type {
+  AuditEvent,
   EscalationAlert,
+  HealthStatus,
   HumanValidationPayload,
   PatientIntakePayload,
   TriageEncounterResult,
@@ -18,15 +20,7 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
-  getHealth: () =>
-    requestJson<{
-      status: string;
-      app_name: string;
-      version: string;
-      llm_mode: string;
-      indexed_protocol_chunks: number;
-      disclaimer: string;
-    }>('/health'),
+  getHealth: () => requestJson<HealthStatus>('/health'),
 
   getSampleP001: () => requestJson<PatientIntakePayload>('/api/patients/sample/p001'),
 
@@ -45,5 +39,11 @@ export const apiClient = {
   listEncounters: () =>
     requestJson<{ encounters: TriageEncounterResult[] }>('/api/triage/encounters'),
 
+  getEncounter: (encounterId: string) =>
+    requestJson<TriageEncounterResult>(`/api/triage/encounters/${encounterId}`),
+
   getAlerts: () => requestJson<{ alerts: EscalationAlert[] }>('/api/triage/alerts'),
+
+  getAuditTrail: (encounterId: string) =>
+    requestJson<{ encounter_id: string; events: AuditEvent[] }>(`/api/reports/${encounterId}/audit`),
 };

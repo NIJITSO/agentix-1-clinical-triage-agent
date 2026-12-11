@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { apiClient } from '../api/client';
 import { PatientForm } from '../components/PatientForm';
+import { ErrorBanner } from '../components/ui/FeedbackStates';
 import type { PatientIntakePayload, TriageEncounterResult } from '../types';
 
 interface PatientIntakeProps {
@@ -25,12 +26,18 @@ export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
   };
 
   return (
-    <div>
-      {error && (
-        <div className="alert-box">
-          <strong>Error:</strong> {error}
+    <div className="stack-md">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Patient Intake & Clinical Acquisition</h1>
+          <p className="page-desc">
+            Collect multimodal patient context and vital signs to initiate the bounded LangGraph triage workflow.
+          </p>
         </div>
-      )}
+      </div>
+
+      {error && <ErrorBanner title="Triage Workflow Execution Error" message={error} />}
+
       <PatientForm
         submitting={submitting}
         onLoadP001={() => apiClient.getSampleP001()}

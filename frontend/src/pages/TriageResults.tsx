@@ -1,45 +1,239 @@
 import React from 'react';
+import { ArrowRight, BookOpen, ShieldAlert } from 'lucide-react';
 import { AgentExecutionTrace } from '../components/AgentExecutionTrace';
 import { AlertPanel } from '../components/AlertPanel';
+import { EmptyState } from '../components/ui/FeedbackStates';
+import { SafetyStatusBadge, ValidationStatusBadge } from '../components/ui/StatusBadge';
 import type { TriageEncounterResult } from '../types';
 
 interface TriageResultsProps {
   encounter: TriageEncounterResult | null;
   onOpenReport: () => void;
+  onGoToIntake: () => void;
 }
 
-export const TriageResults: React.FC<TriageResultsProps> = ({ encounter, onOpenReport }) => {
+export const TriageResults: React.FC<TriageResultsProps> = ({
+  encounter,
+  onOpenReport,
+  onGoToIntake,
+}) => {
   if (!encounter) {
     return (
-      <div className="card">
-        <h3>No Active Encounter Selected</h3>
-        <p className="muted">Submit a patient intake or select an encounter from the Dashboard.</p>
+      <div className="stack-md">
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Triage Results & Clinical Synthesis</h1>
+            <p className="page-desc">Inspect urgency classification, red flags, protocol evidence, and tool traces.</p>
+          </div>
+        </div>
+        <EmptyState
+          title="No Active Encounter Selected"
+          description="Submit a patient intake or select an encounter from the Overview queue to inspect triage results."
+          action={
+            <button type="button" className="btn btn-primary btn-sm" onClick={onGoToIntake}>
+              Go to Patient Intake
+            </button>
+          }
+        />
       </div>
     );
   }
 
+  const report = encounter.triage_report;
+  const riskTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_05');
+  const vitalsTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_02');
+  const ragTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_04');
+
+  const riskScore =
+    riskTrace?.output_summary && typeof riskTrace.output_summary.risk_score === 'number'
+      ? riskTrace.output_summary.risk_score
+      : null;
+  const acuityBand =
+    riskTrace?.output_summary && typeof riskTrace.output_summary.proposed_acuity_band === 'string'
+      ? riskTrace.output_summary.proposed_acuity_band
+      : report?.proposed_priority ?? 'requires_professional_assessment';
+
+  const criticalAlerts = Array.isArray(riskTrace?.output_summary?.critical_alerts)
+    ? (riskTrace.output_summary.critical_alerts as string[])
+    : [];
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+    <div className="stack-md">
+      {/* 1. Encounter Header & Urgency Outcome */}
+      <div className="page-header">
         <div>
-          <h2 style={{ margin: 0 }}>
-            Encounter {encounter.encounter_id} — Patient {encounter.patient_id}
-          </h2>
-          <span className="muted">Validation Status: {encounter.validation_status}</span>
+          <div className="mono" style={{ fontSize: 12, color: 'var(--accent-primary)', marginBottom: 4 }}>
+            ENCOUNTER {encounter.encounter_id} · PATIENT {encounter.patient_id}
+          </div>
+          <h1 className="page-title">Triage Results & Clinical Evidence</h1>
         </div>
-        {encounter.triage_report && (
-          <button className="btn btn-primary" onClick={onOpenReport}>
-            Review Clinical Report & Validate
-          </button>
-        )}
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <SafetyStatusBadge status={encounter.safety_status} />
+          <ValidationStatusBadge status={encounter.validation_status} />
+          {report && (
+            <button type="button" className="btn btn-primary" onClick={onOpenReport}>
+              Review Report & Validate <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* 2. Red Flags & Deterministic Escalation */}
       <AlertPanel
         safetyStatus={encounter.safety_status}
         alerts={encounter.escalation_records}
         errors={encounter.errors}
       />
 
+      {/* 3. Clinical Synthesis Grid */}
+      <div className="grid-asymmetric">
+        <div className="stack-md">
+          {/* Vital-Sign Interpretation & Missing/Conflicting Data */}
+          <section className="panel" aria-labelledby="vitals-interp-heading">
+            <div className="panel-header">
+              <h2 id="vitals-interp-heading" className="panel-title">
+                Vital-Sign Interpretation & Data Completeness
+              </h2>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                TOOL_02 + VALIDATION
+              </span>
+            </div>
+            <div className="panel-body stack-md">
+              <div>
+                <h3 className="section-heading">Abnormal Physiological Findings</h3>
+                {report && report.clinical_observations.length > 0 ? (
+                  <div className="tag-list">
+                    {report.clinical_observations.map((obs, idx) => (
+                      <span key={idx} className="tag-item mono">
+                        {obs}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                    {vitalsTrace ? 'No abnormal vital measurements detected.' : 'Vital signs tool was not executed.'}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid-2">
+                <div>
+                  <h3 className="section-heading">Missing / Unavailable Data</h3>
+                  {report && report.missing_information.length > 0 ? (
+                    <div className="tag-list">
+                      {report.missing_information.map((m, idx) => (
+                        <span key={idx} className="status-badge warning">
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>None reported.</div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="section-heading">Conflicting Findings</h3>
+                  {report && report.conflicting_findings.length > 0 ? (
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: '#fcd34d' }}>
+                      {report.conflicting_findings.map((c, idx) => (
+                        <li key={idx}>{c}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>No contradictions detected.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Supporting Protocol Evidence (RAG) */}
+          <section className="panel" aria-labelledby="protocol-evidence-heading">
+            <div className="panel-header">
+              <h2 id="protocol-evidence-heading" className="panel-title">
+                <BookOpen size={15} color="var(--accent-secondary)" /> Retrieved Protocol Evidence (TOOL_04)
+              </h2>
+              {ragTrace?.output_summary?.confidence !== undefined && (
+                <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                  TOP SIMILARITY: {String(ragTrace.output_summary.confidence)}
+                </span>
+              )}
+            </div>
+            <div className="panel-body">
+              {report && report.supporting_protocols.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--text-primary)' }}>
+                  {report.supporting_protocols.map((proto, idx) => (
+                    <li key={idx} style={{ marginBottom: 6 }}>
+                      {proto}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                  No approved protocol passages retrieved for this encounter.
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* Right: Auditable Risk & Synthesis Breakdown */}
+        <section className="panel-elevated" aria-labelledby="risk-audit-heading">
+          <div className="panel-header">
+            <h2 id="risk-audit-heading" className="panel-title">
+              <ShieldAlert size={15} color="var(--accent-primary)" /> Auditable Risk Assessment
+            </h2>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              TOOL_05 + TOOL_07
+            </span>
+          </div>
+
+          <div className="panel-body stack-md">
+            <div>
+              <h3 className="section-heading">1. Deterministic Safety Rules</h3>
+              {criticalAlerts.length > 0 ? (
+                <div className="tag-list">
+                  {criticalAlerts.map((rule, idx) => (
+                    <span key={idx} className="status-badge critical">
+                      {rule}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  No critical red-flag rule IDs triggered.
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h3 className="section-heading">2. Proposed Acuity Band (Advisory)</h3>
+              <div className="status-badge info">{acuityBand}</div>
+            </div>
+
+            <div>
+              <h3 className="section-heading">3. Prototype Statistical Signal</h3>
+              <div className="mono tabular" style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
+                {riskScore !== null ? `Prototype Index: ${riskScore.toFixed(4)}` : 'Skipped (incomplete core vitals)'}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                Trained on synthetic prototype data for workflow demonstration only; not a validated clinical probability.
+              </div>
+            </div>
+
+            {report && (
+              <div>
+                <h3 className="section-heading">4. Bounded Clinical Synthesis</h3>
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>{report.explanation}</p>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* 4. Observable Agent Execution Trace */}
       <AgentExecutionTrace
         executionPlan={encounter.execution_plan}
         toolTrace={encounter.tool_trace}

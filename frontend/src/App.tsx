@@ -1,89 +1,135 @@
-import React, { useState } from 'react';
-import { Activity, ClipboardList, FileText, LayoutDashboard, Stethoscope } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { apiClient } from './api/client';
+import { Sidebar, type NavRoute } from './components/Sidebar';
+import { TopHeader } from './components/TopHeader';
 import { ClinicalReport } from './pages/ClinicalReport';
 import { Dashboard } from './pages/Dashboard';
 import { PatientIntake } from './pages/PatientIntake';
+import { SystemActivity } from './pages/SystemActivity';
 import { TriageResults } from './pages/TriageResults';
-import type { TriageEncounterResult } from './types';
-
-type PageTab = 'dashboard' | 'intake' | 'results' | 'report';
+import type { EscalationAlert, HealthStatus, TriageEncounterResult } from './types';
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<PageTab>('intake');
+  const [activeRoute, setActiveRoute] = useState<NavRoute>('intake');
   const [selectedEncounter, setSelectedEncounter] = useState<TriageEncounterResult | null>(null);
+  const [encounters, setEncounters] = useState<TriageEncounterResult[]>([]);
+  const [alerts, setAlerts] = useState<EscalationAlert[]>([]);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const syncWorkstationData = useCallback(async () => {
+    setLoading(true);
+    setSyncError(null);
+    try {
+      const [healthRes, encRes, alertRes] = await Promise.all([
+        apiClient.getHealth(),
+        apiClient.listEncounters(),
+        apiClient.getAlerts(),
+      ]);
+      setHealth(healthRes);
+      setEncounters(encRes.encounters);
+      setAlerts(alertRes.alerts);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Unable to reach Agentix_1 backend');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void syncWorkstationData();
+  }, [syncWorkstationData]);
 
   const handleIntakeComplete = (result: TriageEncounterResult) => {
     setSelectedEncounter(result);
-    setActiveTab('results');
+    setActiveRoute('results');
+    void syncWorkstationData();
   };
 
-  const handleSelectEncounter = (encounter: TriageEncounterResult) => {
-    setSelectedEncounter(encounter);
-    setActiveTab('results');
+  const handleSelectEncounter = async (encounter: TriageEncounterResult) => {
+    try {
+      const full = await apiClient.getEncounter(encounter.encounter_id);
+      setSelectedEncounter(full);
+    } catch {
+      setSelectedEncounter(encounter);
+    }
+    setActiveRoute('results');
   };
+
+  const handleEncounterUpdated = (updated: TriageEncounterResult) => {
+    setSelectedEncounter(updated);
+    void syncWorkstationData();
+  };
+
+  const pendingReviewsCount = encounters.filter(
+    (e) => e.validation_status === 'pending_human_review' || e.validation_status === 'additional_info_requested',
+  ).length;
 
   return (
-    <div className="app-shell">
-      <div className="prototype-banner">
-        <span>
-          <strong>CLINICAL DECISION-SUPPORT PROTOTYPE:</strong> Agentix_1 assists emergency department workflows under mandatory clinician oversight.
-        </span>
-        <span>Human-in-the-Loop Validation Required</span>
+    <div className="workstation-shell">
+      <Sidebar
+        activeRoute={activeRoute}
+        onNavigate={setActiveRoute}
+        health={health}
+        activeAlertsCount={alerts.length}
+        pendingReviewsCount={pendingReviewsCount}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      <div className="workstation-main">
+        <TopHeader
+          activeRoute={activeRoute}
+          encounter={selectedEncounter}
+          health={health}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onRefresh={() => void syncWorkstationData()}
+          onNewIntake={() => setActiveRoute('intake')}
+        />
+
+        <main className="workspace-body">
+          {activeRoute === 'dashboard' && (
+            <Dashboard
+              encounters={encounters}
+              alerts={alerts}
+              health={health}
+              loading={loading}
+              error={syncError}
+              onRefresh={() => void syncWorkstationData()}
+              onSelectEncounter={(enc) => void handleSelectEncounter(enc)}
+              onStartIntake={() => setActiveRoute('intake')}
+            />
+          )}
+
+          {activeRoute === 'intake' && <PatientIntake onComplete={handleIntakeComplete} />}
+
+          {activeRoute === 'results' && (
+            <TriageResults
+              encounter={selectedEncounter}
+              onOpenReport={() => setActiveRoute('report')}
+              onGoToIntake={() => setActiveRoute('intake')}
+            />
+          )}
+
+          {activeRoute === 'report' && (
+            <ClinicalReport
+              encounter={selectedEncounter}
+              onUpdated={handleEncounterUpdated}
+              onGoToIntake={() => setActiveRoute('intake')}
+            />
+          )}
+
+          {activeRoute === 'activity' && (
+            <SystemActivity
+              encounter={selectedEncounter}
+              alerts={alerts}
+              onRefresh={() => void syncWorkstationData()}
+            />
+          )}
+        </main>
       </div>
-
-      <header className="topbar">
-        <div className="brand">
-          <Stethoscope size={24} color="#0f4c81" />
-          <div>
-            <h1>Agentix_1 — EmergencyTriageAgent</h1>
-            <span>Single-Orchestrator Multimodal Clinical Decision Support</span>
-          </div>
-        </div>
-
-        <nav className="nav-tabs">
-          <button
-            className={`nav-btn ${activeTab === 'dashboard' ? 'active' : ''}`}
-            onClick={() => setActiveTab('dashboard')}
-          >
-            <LayoutDashboard size={15} /> Dashboard
-          </button>
-          <button
-            className={`nav-btn ${activeTab === 'intake' ? 'active' : ''}`}
-            onClick={() => setActiveTab('intake')}
-          >
-            <ClipboardList size={15} /> Patient Intake
-          </button>
-          <button
-            className={`nav-btn ${activeTab === 'results' ? 'active' : ''}`}
-            onClick={() => setActiveTab('results')}
-          >
-            <Activity size={15} /> Agent Trace & Alerts
-          </button>
-          <button
-            className={`nav-btn ${activeTab === 'report' ? 'active' : ''}`}
-            onClick={() => setActiveTab('report')}
-          >
-            <FileText size={15} /> Clinical Report & HITL
-          </button>
-        </nav>
-      </header>
-
-      <main className="main-content">
-        {activeTab === 'dashboard' && <Dashboard onSelectEncounter={handleSelectEncounter} />}
-        {activeTab === 'intake' && <PatientIntake onComplete={handleIntakeComplete} />}
-        {activeTab === 'results' && (
-          <TriageResults
-            encounter={selectedEncounter}
-            onOpenReport={() => setActiveTab('report')}
-          />
-        )}
-        {activeTab === 'report' && (
-          <ClinicalReport
-            encounter={selectedEncounter}
-            onUpdated={(updated) => setSelectedEncounter(updated)}
-          />
-        )}
-      </main>
     </div>
   );
 };
