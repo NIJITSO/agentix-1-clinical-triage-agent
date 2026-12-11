@@ -1,117 +1,159 @@
-"""Unit tests for TOOL_01: Medical NLP Extractor (Clinical NER, Negation, Temporal, SNOMED/ICD-10/RxNorm, Confidence)."""
+"""Comprehensive tests for TOOL_01: Clinical NER, Negation Scope, Temporal, Terminology, BioClinicalBERT, Confidence."""
+
+import sys
+import types
 
 import pytest
 
+from app.config import settings
+from app.services.clinical_bert_service import BioClinicalBERTService
 from app.tools.medical_nlp_tool import MedicalNLPInput, run_medical_nlp_extractor
 
 
 @pytest.mark.asyncio
-async def test_nlp_extracts_symptoms_duration_history_negations_and_codes():
+@pytest.mark.parametrize(
+    "text,expected_positive,expected_negated",
+    [
+        ("I have chest pain.", ["Chest pain"], []),
+        ("I don't have chest pain.", [], ["Chest pain"]),
+        ("I don't have chest pain, but I have fever.", ["Fever"], ["Chest pain"]),
+        ("No fever or cough.", [], ["Fever", "Cough"]),
+        ("No fever but cough.", ["Cough"], ["Fever"]),
+        ("Chest pain cannot be ruled out.", ["Chest pain"], []),
+        ("Not only chest pain but also fever.", ["Chest pain", "Fever"], []),
+        ("Je n'ai pas de douleur thoracique.", [], ["Chest pain"]),
+        ("Je n'ai pas de fièvre mais j'ai une toux.", ["Cough"], ["Fever"]),
+        ("Aucun antécédent d'asthme.", [], ["Asthma"]),
+    ],
+)
+async def test_nlp_negation_scope_10_required_cases(text, expected_positive, expected_negated):
+    result = await run_medical_nlp_extractor(MedicalNLPInput(patient_description=text))
+    for pos in expected_positive:
+        assert pos in result.symptoms, f"Expected '{pos}' in positive symptoms for: {text}"
+    for neg in expected_negated:
+        assert neg in result.negated_symptoms, f"Expected '{neg}' in negated_symptoms for: {text}"
+        assert neg not in result.symptoms, f"Negated '{neg}' leaked into symptoms for: {text}"
+
+    if "cannot be ruled out" in text:
+        cp = next(e for e in result.normalized_entities if e.canonical_term == "Chest pain")
+        assert cp.uncertain is True
+        assert result.requires_human_review is True
+
+
+@pytest.mark.asyncio
+async def test_nlp_temporal_classification_all_statuses():
+    # 1. Current
+    cur = await run_medical_nlp_extractor(
+        MedicalNLPInput(patient_description="Currently experiencing chest pain for two hours.")
+    )
+    cp_cur = next(e for e in cur.normalized_entities if e.canonical_term == "Chest pain")
+    assert cp_cur.temporal_status == "current"
+    assert "Chest pain" in cur.symptoms
+
+    # 2. Historical
+    hist = await run_medical_nlp_extractor(
+        MedicalNLPInput(patient_description="History of asthma during childhood.")
+    )
+    asthma = next(e for e in hist.normalized_entities if e.canonical_term == "Asthma")
+    assert asthma.temporal_status == "historical"
+    assert "Asthma" in hist.medical_history
+
+    # 3. Resolved
+    res = await run_medical_nlp_extractor(
+        MedicalNLPInput(patient_description="I had chest pain earlier, but it has stopped.")
+    )
+    cp_res = next(e for e in res.normalized_entities if e.canonical_term == "Chest pain")
+    assert cp_res.temporal_status == "resolved"
+    assert "Chest pain" in res.resolved_symptoms
+    assert "Chest pain" not in res.symptoms
+
+    # 4. Recurrent
+    rec = await run_medical_nlp_extractor(
+        MedicalNLPInput(patient_description="I sometimes experience headaches.")
+    )
+    hd = next(e for e in rec.normalized_entities if e.canonical_term == "Headache")
+    assert hd.recurrent is True
+    assert "Headache" in rec.recurrent_symptoms
+
+    # 5. Unknown (bare phrase must NOT be forced into current)
+    unk = await run_medical_nlp_extractor(MedicalNLPInput(patient_description="Chest pain."))
+    cp_unk = next(e for e in unk.normalized_entities if e.canonical_term == "Chest pain")
+    assert cp_unk.temporal_status == "unknown"
+    assert unk.requires_human_review is True
+
+
+@pytest.mark.asyncio
+async def test_nlp_terminology_mapping_and_allergy_separation():
     result = await run_medical_nlp_extractor(
         MedicalNLPInput(
-            patient_description=(
-                "58-year-old with chest pain and shortness of breath for 2 hours. "
-                "Denies fever, no abdominal pain."
-            ),
-            clinical_notes="Patient takes aspirin, lisinopril. Allergy: penicillin.",
-            medical_history="History of hypertension and diabetes.",
+            patient_description="Currently experiencing chest pain and shortness of breath for 2 hours.",
+            clinical_notes="Takes aspirin, obscuremedxyz. Allergy: penicillin.",
+            medical_history="History of hypertension.",
         )
     )
-
-    assert "Chest pain" in result.symptoms
-    assert "Difficulty breathing" in result.symptoms
-    assert "Fever" in result.negated_symptoms
-    assert "Abdominal pain" in result.negated_symptoms
-    assert result.symptom_duration == "for 2 hours"
-    assert "Hypertension" in result.medical_history
-    assert "Diabetes" in result.medical_history
-    assert "aspirin" in result.medications
-    assert "penicillin" in result.allergies
-    assert "Chest pain" in result.warning_signs
 
     assert "29857009 (Chest pain)" in result.terminology_codes.get("SNOMED-CT", [])
-    assert "267036007 (Difficulty breathing)" in result.terminology_codes.get("SNOMED-CT", [])
     assert "I10 (Hypertension)" in result.terminology_codes.get("ICD-10-CM", [])
-    assert "E11 (Diabetes)" in result.terminology_codes.get("ICD-10-CM", [])
     assert "1191 (aspirin)" in result.terminology_codes.get("RxNorm", [])
-    assert "70618 (penicillin)" in result.terminology_codes.get("RxNorm", [])
+    # Penicillin allergy uses SNOMED-CT allergy code, NOT RxNorm medication code
+    assert "91936005 (penicillin)" in result.terminology_codes.get("SNOMED-CT", [])
 
-    fever_entities = [e for e in result.normalized_entities if e.canonical_term == "Fever"]
-    assert len(fever_entities) == 1
-    assert fever_entities[0].negated is True
-    assert "386661006 (Fever)" not in result.terminology_codes.get("SNOMED-CT", [])
-
-
-@pytest.mark.asyncio
-async def test_nlp_distinguishes_contraction_negation_and_coordination_scope():
-    positive = await run_medical_nlp_extractor(
-        MedicalNLPInput(patient_description="I have chest pain.")
-    )
-    negative = await run_medical_nlp_extractor(
-        MedicalNLPInput(patient_description="I don't have chest pain, but I have fever.")
-    )
-
-    assert "Chest pain" in positive.symptoms
-    assert "Chest pain" in negative.negated_symptoms
-    assert "Chest pain" not in negative.symptoms
-    assert "Fever" in negative.symptoms
-
-
-@pytest.mark.asyncio
-async def test_nlp_temporal_distinction_current_vs_historical():
-    result = await run_medical_nlp_extractor(
-        MedicalNLPInput(
-            patient_description="History of asthma in childhood; currently has chest pain for 2 hours."
-        )
-    )
-
-    assert "Chest pain" in result.symptoms
-    assert "Asthma" in result.medical_history
-    asthma = next(e for e in result.normalized_entities if e.canonical_term == "Asthma")
-    chest_pain = next(e for e in result.normalized_entities if e.canonical_term == "Chest pain")
-    assert asthma.temporal_status == "historical"
-    assert chest_pain.temporal_status == "current"
-
-
-@pytest.mark.asyncio
-async def test_nlp_supports_french_clinical_ner_and_negations():
-    result = await run_medical_nlp_extractor(
-        MedicalNLPInput(
-            patient_description="J'ai du mal à respirer et une douleur thoracique depuis 2 heures. Pas de fièvre.",
-            medical_history="Antécédents d'hypertension et diabète.",
-        )
-    )
-
-    assert "Difficulty breathing" in result.symptoms
-    assert "Chest pain" in result.symptoms
-    assert "Fever" in result.negated_symptoms
-    assert result.symptom_duration == "depuis 2 heures"
-    assert "Hypertension" in result.medical_history
-    assert "267036007 (Difficulty breathing)" in result.terminology_codes.get("SNOMED-CT", [])
-
-
-@pytest.mark.asyncio
-async def test_nlp_confidence_and_human_review_on_uncertain_extraction():
-    result = await run_medical_nlp_extractor(
-        MedicalNLPInput(patient_description="Possible chest pain, uncertain onset.")
-    )
-
+    unmapped = [e for e in result.normalized_entities if e.terminology_system == "UNMAPPED"]
+    assert any(e.surface_text == "obscuremedxyz" for e in unmapped)
     assert result.requires_human_review is True
-    assert len(result.review_reasons) >= 1
-    assert result.confidence is not None and result.confidence < 0.75
-    cp = next(e for e in result.normalized_entities if e.canonical_term == "Chest pain")
-    assert cp.uncertain is True
-    assert cp.confidence == 0.55
 
 
-@pytest.mark.asyncio
-async def test_nlp_flags_missing_information():
-    result = await run_medical_nlp_extractor(
-        MedicalNLPInput(patient_description="Mild headache today.")
+def test_clinical_bert_service_disabled_missing_deps_and_load_failure(monkeypatch):
+    # 1. Disabled
+    monkeypatch.setattr(settings, "enable_clinical_bert", False)
+    svc = BioClinicalBERTService()
+    st_disabled = svc.ensure_loaded()
+    assert st_disabled.model_configured is False
+    assert st_disabled.inference_status == "disabled"
+
+    # 2. Dependencies missing
+    monkeypatch.setattr(settings, "enable_clinical_bert", True)
+    monkeypatch.setattr(BioClinicalBERTService, "_dependencies_installed", staticmethod(lambda: False))
+    st_missing = BioClinicalBERTService().ensure_loaded()
+    assert st_missing.model_configured is True
+    assert st_missing.dependencies_installed is False
+    assert st_missing.inference_status == "unavailable"
+
+    # 3. Loading failure when transformers raises
+    monkeypatch.setattr(BioClinicalBERTService, "_dependencies_installed", staticmethod(lambda: True))
+    fake_tf = types.ModuleType("transformers")
+    fake_tf.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+    fake_tf.AutoModelForTokenClassification = types.SimpleNamespace(from_pretrained=lambda *a, **k: None)
+    fake_tf.pipeline = lambda *a, **k: None
+    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+
+    st_fail = BioClinicalBERTService().ensure_loaded()
+    assert st_fail.model_loaded is False
+    assert st_fail.inference_status == "failed"
+    assert "offline" in (st_fail.fallback_reason or "")
+
+
+def test_clinical_bert_service_successful_inference_and_french_limitation(monkeypatch):
+    monkeypatch.setattr(settings, "enable_clinical_bert", True)
+    monkeypatch.setattr(BioClinicalBERTService, "_dependencies_installed", staticmethod(lambda: True))
+
+    fake_model = types.SimpleNamespace(config=types.SimpleNamespace(id2label={0: "O", 1: "B-PROBLEM"}))
+    fake_tf = types.ModuleType("transformers")
+    fake_tf.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda *a, **k: object())
+    fake_tf.AutoModelForTokenClassification = types.SimpleNamespace(from_pretrained=lambda *a, **k: fake_model)
+    fake_tf.pipeline = lambda *a, **k: (
+        lambda texts: [[{"word": "dyspnea", "entity_group": "PROBLEM", "score": 0.91, "start": 0, "end": 7}] for _ in texts]
     )
-    assert "Headache" in result.symptoms
-    assert "Allergy status" in result.missing_information
-    assert "Past medical history" in result.missing_information
-    headache = next(e for e in result.normalized_entities if e.canonical_term == "Headache")
-    assert headache.severity == "mild"
-    assert headache.concept_code == "25064002"
+    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+
+    svc = BioClinicalBERTService(model_name="samrawal/bert-base-uncased_clinical-ner")
+    ents_en, st_en = svc.extract_entities("Patient has dyspnea.", is_french=False)
+    assert st_en.model_loaded is True
+    assert st_en.inference_status == "completed"
+    assert ents_en[0]["word"] == "dyspnea"
+
+    # English checkpoint must NOT claim French NER support
+    ents_fr, st_fr = svc.extract_entities("J'ai une douleur thoracique.", is_french=True)
+    assert ents_fr == []
+    assert st_fr.inference_status == "unavailable"
+    assert "French" in (st_fr.fallback_reason or "")

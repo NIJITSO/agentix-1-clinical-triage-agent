@@ -35,19 +35,41 @@ class ToolExecutionRecord(BaseModel):
     error_message: Optional[str] = None
 
 
+class ModelExecutionStatus(BaseModel):
+    """Explicit separation of model configuration, dependencies, weights, loading, inference, and validation."""
+
+    model_identifier: Optional[str] = None
+    model_configured: bool = False
+    dependencies_installed: bool = False
+    weights_available: bool = False
+    model_loaded: bool = False
+    device: str = "cpu"
+    inference_status: Literal["completed", "unavailable", "failed", "disabled"] = "disabled"
+    inference_duration_ms: Optional[float] = None
+    model_labels: list[str] = Field(default_factory=list)
+    clinical_validation_status: str = "not_clinically_validated"
+    fallback_reason: Optional[str] = None
+
+
 class NormalizedClinicalEntity(BaseModel):
     """Structured Clinical NER span mapped to standard medical terminologies."""
 
     surface_text: str
     canonical_term: str
+    preferred_display: Optional[str] = None
     entity_type: Literal["SYMPTOM", "CONDITION", "MEDICATION", "ALLERGY", "ANATOMY"]
     terminology_system: Literal["SNOMED-CT", "ICD-10-CM", "RxNorm", "UNMAPPED"]
     concept_code: Optional[str] = None
+    terminology_version: Optional[str] = None
+    mapping_method: Literal["exact_terminology_lookup", "llm_normalized_lookup", "unmapped"] = "exact_terminology_lookup"
+    mapping_confidence: float = 0.0
+    mapping_status: Literal["mapped", "unmapped"] = "mapped"
     negated: bool = False
     uncertain: bool = False
-    temporal_status: Literal["current", "historical", "unknown"] = "current"
+    temporal_status: Literal["current", "historical", "resolved", "unknown"] = "unknown"
+    recurrent: bool = False
     severity: Optional[str] = None
-    confidence: float = 0.90
+    confidence: float = 0.0
     start_char: Optional[int] = None
     end_char: Optional[int] = None
 
@@ -57,10 +79,13 @@ class NLPExtractionOutput(BaseModel):
 
     symptoms: list[str] = Field(default_factory=list)
     negated_symptoms: list[str] = Field(default_factory=list)
+    resolved_symptoms: list[str] = Field(default_factory=list)
+    recurrent_symptoms: list[str] = Field(default_factory=list)
     anatomical_locations: list[str] = Field(default_factory=list)
     medical_history: list[str] = Field(default_factory=list)
     medications: list[str] = Field(default_factory=list)
     allergies: list[str] = Field(default_factory=list)
+    symptom_onset: Optional[str] = None
     symptom_duration: Optional[str] = None
     warning_signs: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
@@ -68,9 +93,31 @@ class NLPExtractionOutput(BaseModel):
     normalized_entities: list[NormalizedClinicalEntity] = Field(default_factory=list)
     terminology_codes: dict[str, list[str]] = Field(default_factory=dict)
     confidence: Optional[float] = None
+    confidence_note: str = "heuristic_extraction_confidence_not_clinical_probability"
     requires_human_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
+    model_status: ModelExecutionStatus = Field(default_factory=ModelExecutionStatus)
     extraction_method: str = "structured_hybrid"
+
+
+class UnitConversionRecord(BaseModel):
+    field: str
+    original_value: float
+    original_unit: str
+    normalized_value: float
+    normalized_unit: str
+    conversion_applied: bool
+
+
+class VitalTrendFinding(BaseModel):
+    trend_type: str
+    baseline_value: float
+    latest_value: float
+    change: float
+    time_interval: str
+    severity: Literal["CRITICAL", "HIGH", "MODERATE", "INFO"]
+    triggered_rule: str
+    requires_human_review: bool = False
 
 
 class VitalSignsAnalysisOutput(BaseModel):
@@ -79,14 +126,24 @@ class VitalSignsAnalysisOutput(BaseModel):
     validated_measurements: dict[str, Any] = Field(default_factory=dict)
     missing_measurements: list[str] = Field(default_factory=list)
     invalid_measurements: list[str] = Field(default_factory=list)
+    validation_warnings: list[str] = Field(default_factory=list)
     abnormal_findings: list[str] = Field(default_factory=list)
     safety_alerts: list[str] = Field(default_factory=list)
     unit_conversions: list[str] = Field(default_factory=list)
-    age_group: str = "adult"
-    news2_applicable: bool = True
+    unit_conversion_records: list[UnitConversionRecord] = Field(default_factory=list)
+    age_group: str = "unspecified"
+    threshold_source_version: str = "PALS-2020 / RCP-NEWS2-2017"
+    requires_obstetric_review: bool = False
+    gestational_age_weeks: Optional[int] = None
+    news2_applicable: bool = False
+    news2_spec_version: str = "RCP-NEWS2-2017"
+    news2_spo2_scale: Optional[int] = None
+    news2_component_scores: dict[str, int] = Field(default_factory=dict)
     news2_score: Optional[int] = None
     news2_risk_band: str = "unavailable"
+    news2_escalation_guidance: Optional[str] = None
     trend_findings: list[str] = Field(default_factory=list)
+    structured_trends: list[VitalTrendFinding] = Field(default_factory=list)
     trend_alerts: list[str] = Field(default_factory=list)
     analysis_status: Literal["completed", "partial", "failed"] = "completed"
 
@@ -96,15 +153,21 @@ class MedicalImageAnalysisOutput(BaseModel):
 
     image_type: Optional[str] = None
     selected_pipeline: Optional[str] = None
-    model_backend: str = "preprocessing_only_no_cv_weights_installed"
+    model_backend: str = "preprocessing_only"
+    model_status: ModelExecutionStatus = Field(default_factory=ModelExecutionStatus)
     dicom_metadata: dict[str, Any] = Field(default_factory=dict)
     preprocessing_summary: dict[str, Any] = Field(default_factory=dict)
+    ct_windowing: Optional[dict[str, Any]] = None
+    mri_metadata: Optional[dict[str, Any]] = None
     abnormality_predictions: list[dict[str, Any]] = Field(default_factory=list)
     candidate_findings: list[str] = Field(default_factory=list)
     heatmap_available: bool = False
+    grad_cam_available: bool = False
     heatmap_base64: Optional[str] = None
+    segmentation_status: str = "unavailable"
     model_confidence: Optional[float] = None
     requires_radiologist_review: bool = True
+    pacs_study_uid: Optional[str] = None
     limitations: list[str] = Field(default_factory=list)
     analysis_status: Literal["completed", "skipped", "failed"] = "completed"
     preliminary_notice: str = (

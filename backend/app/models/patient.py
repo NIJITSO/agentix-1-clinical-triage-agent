@@ -24,17 +24,25 @@ class VitalSignsInput(BaseModel):
 
     age: Optional[int] = Field(default=None, ge=0, le=130)
     is_pregnant: Optional[bool] = None
-    temperature_unit: Literal["C", "F"] = "C"
-    pressure_unit: Literal["mmHg", "kPa"] = "mmHg"
+    gestational_age_weeks: Optional[int] = Field(default=None, ge=1, le=45)
+    on_supplemental_oxygen: bool = False
+    spo2_scale: Literal[1, 2] = 1
+    hypercapnic_respiratory_failure: bool = False
+    consciousness: Literal["A", "C", "V", "P", "U"] = "A"
+    temperature_unit: str = "C"
+    pressure_unit: str = "mmHg"
     heart_rate: Optional[float] = Field(default=None, description="Beats per minute (bpm)")
     blood_pressure_systolic: Optional[float] = Field(default=None, description="mmHg (or kPa)")
     blood_pressure_diastolic: Optional[float] = Field(default=None, description="mmHg (or kPa)")
     oxygen_saturation: Optional[float] = Field(default=None, description="SpO2 percentage")
     body_temperature: Optional[float] = Field(default=None, description="Degrees Celsius (or Fahrenheit)")
     respiratory_rate: Optional[float] = Field(default=None, description="Breaths per minute")
+    measured_at: Optional[datetime] = None
+    measurement_source: str = "manual_triage"
+    device_id: Optional[str] = None
     historical_readings: list[dict[str, Any]] = Field(
         default_factory=list,
-        description="Optional prior vital sign readings ordered oldest-to-newest for trend analysis",
+        description="Optional prior vital sign readings with timestamp/source/device_id for trend analysis",
     )
     other_measurements: dict[str, Any] = Field(default_factory=dict)
 

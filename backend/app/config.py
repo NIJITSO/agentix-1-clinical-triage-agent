@@ -42,7 +42,11 @@ class Settings(BaseSettings):
     max_orchestrator_iterations: int = 12
     enable_optional_imaging_tool: bool = True
     enable_imaging_models: bool = False
+    imaging_checkpoint: str = "densenet121-res224-all"
+    max_upload_bytes: int = 25 * 1024 * 1024
     pacs_dicomweb_url: str | None = None
+    pacs_auth_token: str | None = None
+    pacs_verify_tls: bool = True
     enable_clinical_bert: bool = False
     clinical_bert_model: str = "samrawal/bert-base-uncased_clinical-ner"
 

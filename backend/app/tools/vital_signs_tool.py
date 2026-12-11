@@ -1,26 +1,37 @@
-"""TOOL_02: Deterministic Vital Signs Analyzer (Units, Pediatric Ranges, NEWS2, Trends)."""
+"""TOOL_02: Deterministic Vital Signs Analyzer (Explicit Units, Pediatric/Pregnancy, RCP NEWS2, Timestamped Trends)."""
 
+from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from app.models.triage import VitalSignsAnalysisOutput
+from app.models.triage import UnitConversionRecord, VitalSignsAnalysisOutput, VitalTrendFinding
 from app.safety.data_validation import validate_vital_plausibility
-from app.services.clinical_scores_service import compute_clinical_scores
+from app.services.clinical_scores_service import NEWS2_SPEC_VERSION, compute_clinical_scores
+
+THRESHOLD_SOURCE_VERSION = "PALS-2020 / RCP-NEWS2-2017"
 
 
 class VitalSignsAnalyzerInput(BaseModel):
     age: Optional[int] = Field(default=None, ge=0, le=130)
     is_pregnant: Optional[bool] = None
-    temperature_unit: Literal["C", "F"] = "C"
-    pressure_unit: Literal["mmHg", "kPa"] = "mmHg"
+    gestational_age_weeks: Optional[int] = Field(default=None, ge=1, le=45)
+    on_supplemental_oxygen: bool = False
+    spo2_scale: Literal[1, 2] = 1
+    hypercapnic_respiratory_failure: bool = False
+    consciousness: Literal["A", "C", "V", "P", "U"] = "A"
+    temperature_unit: str = "C"
+    pressure_unit: str = "mmHg"
     heart_rate: Optional[float] = None
     blood_pressure_systolic: Optional[float] = None
     blood_pressure_diastolic: Optional[float] = None
     oxygen_saturation: Optional[float] = None
     body_temperature: Optional[float] = None
     respiratory_rate: Optional[float] = None
+    measured_at: Optional[datetime] = None
+    measurement_source: str = "manual_triage"
+    device_id: Optional[str] = None
     historical_readings: list[dict[str, Any]] = Field(default_factory=list)
     other_measurements: dict[str, Any] = Field(default_factory=dict)
 
@@ -36,7 +47,9 @@ HUMAN_LABELS = {
 
 
 def _classify_age_group(age: Optional[int]) -> str:
-    if age is None or age >= 16:
+    if age is None:
+        return "unspecified"
+    if age >= 16:
         return "adult"
     if age >= 12:
         return "pediatric_adolescent"
@@ -47,9 +60,9 @@ def _classify_age_group(age: Optional[int]) -> str:
     return "pediatric_infant"
 
 
-def _age_adjusted_hr_bounds(age: Optional[int], is_pregnant: Optional[bool] = None) -> tuple[float, float]:
+def _age_adjusted_hr_bounds(age: Optional[int]) -> tuple[float, float]:
     if age is None or age >= 16:
-        return (60.0, 110.0 if is_pregnant else 100.0)
+        return (60.0, 100.0)
     if age >= 12:
         return (60.0, 105.0)
     if age >= 6:
@@ -70,102 +83,214 @@ def _age_adjusted_rr_bounds(age: Optional[int]) -> tuple[float, float]:
 
 
 def _age_adjusted_sbp_bounds(age: Optional[int]) -> tuple[float, float]:
-    """Pediatric PALS / adult systolic BP thresholds (lower_hypotension, upper_hypertension)."""
+    """PALS-2020 / adult systolic BP thresholds (lower_hypotension, upper_hypertension)."""
     if age is None or age >= 12:
         return (90.0, 140.0)
     if age >= 1:
-        # PALS pediatric hypotension threshold: < (70 + 2 * age_in_years) mmHg
         return (float(70 + 2 * age), 120.0)
     return (70.0, 100.0)
 
 
-def _convert_units(input_data: VitalSignsAnalyzerInput) -> tuple[dict[str, Any], list[str]]:
+def _convert_explicit_units(
+    input_data: VitalSignsAnalyzerInput,
+) -> tuple[dict[str, Any], list[UnitConversionRecord], list[str], list[str]]:
+    """Convert units strictly from explicit unit metadata; never guess Fahrenheit from numeric range."""
     raw = input_data.model_dump()
-    conversions: list[str] = []
+    records: list[UnitConversionRecord] = []
+    readable: list[str] = []
+    unit_errors: list[str] = []
 
+    temp_unit = (input_data.temperature_unit or "").strip().upper()
     temp = raw.get("body_temperature")
-    if isinstance(temp, (int, float)):
-        if input_data.temperature_unit == "F" or (80.0 <= float(temp) <= 115.0):
+    if temp_unit not in ("C", "F"):
+        unit_errors.append(
+            f"temperature_unit: unsupported or ambiguous unit '{input_data.temperature_unit}' (expected 'C' or 'F')"
+        )
+        raw["body_temperature"] = None
+    elif isinstance(temp, (int, float)):
+        if temp_unit == "F":
             converted_c = round((float(temp) - 32.0) * 5.0 / 9.0, 2)
             raw["body_temperature"] = converted_c
-            conversions.append(f"Converted body_temperature {temp} F -> {converted_c} C")
+            records.append(
+                UnitConversionRecord(
+                    field="body_temperature",
+                    original_value=float(temp),
+                    original_unit="F",
+                    normalized_value=converted_c,
+                    normalized_unit="C",
+                    conversion_applied=True,
+                )
+            )
+            readable.append(f"Converted body_temperature {temp} F -> {converted_c} C")
+        else:
+            records.append(
+                UnitConversionRecord(
+                    field="body_temperature",
+                    original_value=float(temp),
+                    original_unit="C",
+                    normalized_value=float(temp),
+                    normalized_unit="C",
+                    conversion_applied=False,
+                )
+            )
 
-    if input_data.pressure_unit == "kPa":
+    press_unit = (input_data.pressure_unit or "").strip()
+    if press_unit not in ("mmHg", "kPa"):
+        unit_errors.append(
+            f"pressure_unit: unsupported or ambiguous unit '{input_data.pressure_unit}' (expected 'mmHg' or 'kPa')"
+        )
+        raw["blood_pressure_systolic"] = None
+        raw["blood_pressure_diastolic"] = None
+    else:
         for bp_key in ("blood_pressure_systolic", "blood_pressure_diastolic"):
             val = raw.get(bp_key)
             if isinstance(val, (int, float)):
-                mmhg = round(float(val) * 7.50062, 1)
-                raw[bp_key] = mmhg
-                conversions.append(f"Converted {bp_key} {val} kPa -> {mmhg} mmHg")
+                if press_unit == "kPa":
+                    mmhg = round(float(val) * 7.50062, 1)
+                    raw[bp_key] = mmhg
+                    records.append(
+                        UnitConversionRecord(
+                            field=bp_key,
+                            original_value=float(val),
+                            original_unit="kPa",
+                            normalized_value=mmhg,
+                            normalized_unit="mmHg",
+                            conversion_applied=True,
+                        )
+                    )
+                    readable.append(f"Converted {bp_key} {val} kPa -> {mmhg} mmHg")
+                else:
+                    records.append(
+                        UnitConversionRecord(
+                            field=bp_key,
+                            original_value=float(val),
+                            original_unit="mmHg",
+                            normalized_value=float(val),
+                            normalized_unit="mmHg",
+                            conversion_applied=False,
+                        )
+                    )
 
-    return raw, conversions
+    return raw, records, readable, unit_errors
 
 
-def _analyze_trends(
+def _parse_iso_ts(raw_ts: Any) -> Optional[datetime]:
+    if isinstance(raw_ts, datetime):
+        return raw_ts if raw_ts.tzinfo else raw_ts.replace(tzinfo=timezone.utc)
+    if isinstance(raw_ts, str) and raw_ts.strip():
+        try:
+            dt = datetime.fromisoformat(raw_ts.strip().replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _analyze_timestamped_trends(
     validated: dict[str, float],
-    historical_readings: list[dict[str, Any]],
-) -> tuple[list[str], list[str]]:
-    if not historical_readings or not validated:
-        return [], []
+    input_data: VitalSignsAnalyzerInput,
+) -> tuple[list[str], list[VitalTrendFinding], list[str], list[str]]:
+    """Sort out-of-order historical readings, deduplicate, check intervals, and compute structured trends."""
+    if not input_data.historical_readings or not validated:
+        return [], [], [], []
 
-    # Compare against the most recent prior valid reading for each vital sign
-    trend_findings: list[str] = []
+    warnings: list[str] = []
+    parsed_readings: list[tuple[Optional[datetime], int, dict[str, Any]]] = []
+    for idx, r in enumerate(input_data.historical_readings):
+        ts = _parse_iso_ts(r.get("timestamp"))
+        if r.get("timestamp") is not None and ts is None:
+            warnings.append(f"Historical reading #{idx + 1} has invalid timestamp '{r.get('timestamp')}'.")
+        elif r.get("timestamp") is None:
+            warnings.append(f"Historical reading #{idx + 1} is missing a timestamp; using submission order.")
+        parsed_readings.append((ts, idx, r))
+
+    # Detect out-of-order timestamps before sorting
+    valid_ts_list = [ts for ts, _, _ in parsed_readings if ts is not None]
+    if len(valid_ts_list) >= 2 and valid_ts_list != sorted(valid_ts_list):
+        warnings.append("Out-of-order historical timestamps detected; readings sorted chronologically.")
+
+    parsed_readings.sort(key=lambda item: (item[0] is None, item[0] or datetime.min.replace(tzinfo=timezone.utc), item[1]))
+
+    current_ts = input_data.measured_at
+    if current_ts and current_ts.tzinfo is None:
+        current_ts = current_ts.replace(tzinfo=timezone.utc)
+
+    trend_findings_text: list[str] = []
+    structured_trends: list[VitalTrendFinding] = []
     trend_alerts: list[str] = []
 
-    def _latest_prior(key: str) -> Optional[float]:
-        for reading in reversed(historical_readings):
-            val = reading.get(key)
-            if isinstance(val, (int, float)):
-                return float(val)
-        return None
+    rules = [
+        ("oxygen_saturation", "SpO2_DETERIORATION", -3.0, "le", "CRITICAL", "SpO2 drop >= 3%"),
+        ("heart_rate", "HEART_RATE_ELEVATION", 20.0, "ge", "HIGH", "HR rise >= 20 bpm"),
+        ("blood_pressure_systolic", "SBP_DROP", -15.0, "le", "CRITICAL", "SBP drop >= 15 mmHg"),
+        ("respiratory_rate", "RESPIRATORY_RATE_RISE", 5.0, "ge", "HIGH", "RR rise >= 5 /min"),
+        ("body_temperature", "TEMPERATURE_SPIKE", 1.0, "ge", "MODERATE", "Temp rise >= 1.0 C"),
+    ]
 
-    if "oxygen_saturation" in validated:
-        prev_spo2 = _latest_prior("oxygen_saturation")
-        if prev_spo2 is not None:
-            delta = round(validated["oxygen_saturation"] - prev_spo2, 1)
-            if delta <= -3.0:
-                msg = f"Deteriorating oxygenation trend: SpO2 dropped by {abs(delta)}% ({prev_spo2}% -> {validated['oxygen_saturation']}%)"
-                trend_findings.append(msg)
+    for field, trend_type, threshold, direction, severity, rule_name in rules:
+        if field not in validated:
+            continue
+        latest_val = validated[field]
+
+        # Collect deduplicated historical points for this field
+        seen_points: set[tuple[Optional[str], float]] = set()
+        series: list[tuple[Optional[datetime], float]] = []
+        for ts, _, r in parsed_readings:
+            v = r.get(field)
+            if not isinstance(v, (int, float)):
+                continue
+            key = (ts.isoformat() if ts else None, float(v))
+            if key in seen_points:
+                warnings.append(f"Duplicate {field} observation skipped ({key[1]} at {key[0] or 'no-ts'}).")
+                continue
+            seen_points.add(key)
+            series.append((ts, float(v)))
+
+        if not series:
+            continue
+
+        baseline_ts, baseline_val = series[0]
+        delta = round(latest_val - baseline_val, 2)
+
+        interval_str = "unknown_interval"
+        unrealistic_interval = False
+        if baseline_ts is not None and current_ts is not None:
+            seconds = (current_ts - baseline_ts).total_seconds()
+            if seconds <= 0 or seconds > 72 * 3600:
+                unrealistic_interval = True
+                interval_str = f"unrealistic_interval ({round(seconds / 60.0, 1)} min)"
+                warnings.append(f"Unrealistic time interval for {field} trend: {interval_str}")
+            else:
+                interval_str = f"{round(seconds / 60.0, 1)} min"
+
+        triggered = (delta <= threshold) if direction == "le" else (delta >= threshold)
+        if triggered:
+            msg = f"{rule_name}: {baseline_val} -> {latest_val} (change {delta:+}) over {interval_str}"
+            trend_findings_text.append(msg)
+            if severity in ("CRITICAL", "HIGH"):
                 trend_alerts.append(msg)
-            elif delta >= 3.0:
-                trend_findings.append(f"Improving oxygenation trend: SpO2 rose by +{delta}%")
-
-    if "heart_rate" in validated:
-        prev_hr = _latest_prior("heart_rate")
-        if prev_hr is not None:
-            delta = round(validated["heart_rate"] - prev_hr, 1)
-            if delta >= 20.0:
-                msg = f"Rising heart rate trend: +{delta} bpm ({prev_hr} -> {validated['heart_rate']} bpm)"
-                trend_findings.append(msg)
-                trend_alerts.append(msg)
-            elif delta <= -20.0:
-                trend_findings.append(f"Decreasing heart rate trend: {delta} bpm")
-
-    if "blood_pressure_systolic" in validated:
-        prev_sbp = _latest_prior("blood_pressure_systolic")
-        if prev_sbp is not None:
-            delta = round(validated["blood_pressure_systolic"] - prev_sbp, 1)
-            if delta <= -15.0:
-                msg = f"Falling systolic BP trend: dropped by {abs(delta)} mmHg ({prev_sbp} -> {validated['blood_pressure_systolic']} mmHg)"
-                trend_findings.append(msg)
-                trend_alerts.append(msg)
-
-    if "respiratory_rate" in validated:
-        prev_rr = _latest_prior("respiratory_rate")
-        if prev_rr is not None:
-            delta = round(validated["respiratory_rate"] - prev_rr, 1)
-            if delta >= 5.0:
-                trend_findings.append(
-                    f"Increasing respiratory rate trend: +{delta} /min ({prev_rr} -> {validated['respiratory_rate']} /min)"
+            structured_trends.append(
+                VitalTrendFinding(
+                    trend_type=trend_type,
+                    baseline_value=baseline_val,
+                    latest_value=latest_val,
+                    change=delta,
+                    time_interval=interval_str,
+                    severity=severity,  # type: ignore[arg-type]
+                    triggered_rule=rule_name,
+                    requires_human_review=unrealistic_interval or severity in ("CRITICAL", "HIGH"),
                 )
+            )
 
-    return trend_findings, trend_alerts
+    return trend_findings_text, structured_trends, trend_alerts, list(dict.fromkeys(warnings))
 
 
 def run_vital_signs_analyzer(input_data: VitalSignsAnalyzerInput) -> VitalSignsAnalysisOutput:
-    """Validate vital signs, convert units, apply pediatric/adult ranges, compute NEWS2 (adults), and analyze trends."""
-    raw_dict, unit_conversions = _convert_units(input_data)
+    """Validate vital signs, convert explicit units, apply pediatric/adult/pregnancy rules, compute RCP NEWS2, and analyze trends."""
+    raw_dict, conv_records, conv_readable, unit_errors = _convert_explicit_units(input_data)
     validated, missing_keys, invalid = validate_vital_plausibility(raw_dict)
+    invalid = unit_errors + invalid
+    validation_warnings: list[str] = []
 
     missing_readable: list[str] = []
     if "blood_pressure_systolic" in missing_keys and "blood_pressure_diastolic" in missing_keys:
@@ -184,9 +309,14 @@ def run_vital_signs_analyzer(input_data: VitalSignsAnalyzerInput) -> VitalSignsA
     safety_alerts: list[str] = []
 
     age_group = _classify_age_group(input_data.age)
-    hr_low, hr_high = _age_adjusted_hr_bounds(input_data.age, input_data.is_pregnant)
+    hr_low, hr_high = _age_adjusted_hr_bounds(input_data.age)
     rr_low, rr_high = _age_adjusted_rr_bounds(input_data.age)
     sbp_low, sbp_high = _age_adjusted_sbp_bounds(input_data.age)
+
+    if input_data.is_pregnant:
+        validation_warnings.append(
+            "Obstetric review required: pregnancy physiology requires dedicated maternal early warning assessment rather than generic adult thresholds."
+        )
 
     if "heart_rate" in validated:
         hr = validated["heart_rate"]
@@ -236,17 +366,53 @@ def run_vital_signs_analyzer(input_data: VitalSignsAnalyzerInput) -> VitalSignsA
             if rr <= 8:
                 safety_alerts.append(f"Critical bradypnea (RR={rr} breaths/min)")
 
-    # NEWS2 is validated for adults >= 16 years old only
-    news2_applicable = input_data.age is None or input_data.age >= 16
-    if news2_applicable:
-        scores = compute_clinical_scores(vital_signs=validated, symptoms=[])
-        news2_score = scores.news2_score
-        news2_band = scores.news2_risk_band
-    else:
+    # Scale 2 guard
+    if input_data.spo2_scale == 2 and not input_data.hypercapnic_respiratory_failure:
+        validation_warnings.append(
+            "NEWS2 Scale 2 requested without confirmed hypercapnic respiratory failure; defaulted to Scale 1."
+        )
+
+    # NEWS2 eligibility: strictly >= 16 years old; never silently assume adult when age is None
+    if input_data.age is None:
+        news2_applicable = False
+        news2_score = None
+        news2_band = "age_unspecified_eligibility_unconfirmed"
+        news2_components: dict[str, int] = {}
+        news2_scale = None
+        news2_guidance = None
+        validation_warnings.append("Patient age is unspecified; adult NEWS2 eligibility cannot be assumed.")
+    elif input_data.age < 16:
+        news2_applicable = False
         news2_score = None
         news2_band = "not_applicable_pediatric (<16y)"
+        news2_components = {}
+        news2_scale = None
+        news2_guidance = None
+    elif input_data.is_pregnant:
+        news2_applicable = False
+        news2_score = None
+        news2_band = "not_applicable_pregnancy_obstetric_review_required"
+        news2_components = {}
+        news2_scale = None
+        news2_guidance = "Use validated obstetric early warning assessment (MEOWS)."
+    else:
+        news2_applicable = True
+        scores = compute_clinical_scores(
+            vital_signs=validated,
+            symptoms=[],
+            on_supplemental_oxygen=input_data.on_supplemental_oxygen,
+            spo2_scale=input_data.spo2_scale,
+            hypercapnic_respiratory_failure=input_data.hypercapnic_respiratory_failure,
+            consciousness=input_data.consciousness,
+        )
+        news2_score = scores.news2_score
+        news2_band = scores.news2_risk_band
+        news2_components = scores.news2_breakdown
+        news2_scale = scores.news2_spo2_scale
+        news2_guidance = scores.news2_escalation_guidance
 
-    trend_findings, trend_alerts = _analyze_trends(validated, input_data.historical_readings)
+    trend_text, structured_trends, trend_alerts, trend_warnings = _analyze_timestamped_trends(validated, input_data)
+    validation_warnings.extend(trend_warnings)
     safety_alerts.extend(trend_alerts)
 
     status = "completed"
@@ -259,14 +425,24 @@ def run_vital_signs_analyzer(input_data: VitalSignsAnalyzerInput) -> VitalSignsA
         validated_measurements=validated,
         missing_measurements=missing_readable,
         invalid_measurements=invalid,
+        validation_warnings=list(dict.fromkeys(validation_warnings)),
         abnormal_findings=abnormal_findings,
         safety_alerts=list(dict.fromkeys(safety_alerts)),
-        unit_conversions=unit_conversions,
+        unit_conversions=conv_readable,
+        unit_conversion_records=conv_records,
         age_group=age_group,
+        threshold_source_version=THRESHOLD_SOURCE_VERSION,
+        requires_obstetric_review=bool(input_data.is_pregnant),
+        gestational_age_weeks=input_data.gestational_age_weeks,
         news2_applicable=news2_applicable,
+        news2_spec_version=NEWS2_SPEC_VERSION,
+        news2_spo2_scale=news2_scale,
+        news2_component_scores=news2_components,
         news2_score=news2_score,
         news2_risk_band=news2_band,
-        trend_findings=trend_findings,
+        news2_escalation_guidance=news2_guidance,
+        trend_findings=trend_text,
+        structured_trends=structured_trends,
         trend_alerts=trend_alerts,
         analysis_status=status,
     )
@@ -276,22 +452,33 @@ def run_vital_signs_analyzer(input_data: VitalSignsAnalyzerInput) -> VitalSignsA
 def vital_signs_analyzer_tool(
     age: Optional[int] = None,
     is_pregnant: Optional[bool] = None,
-    temperature_unit: Literal["C", "F"] = "C",
-    pressure_unit: Literal["mmHg", "kPa"] = "mmHg",
+    gestational_age_weeks: Optional[int] = None,
+    on_supplemental_oxygen: bool = False,
+    spo2_scale: Literal[1, 2] = 1,
+    hypercapnic_respiratory_failure: bool = False,
+    consciousness: Literal["A", "C", "V", "P", "U"] = "A",
+    temperature_unit: str = "C",
+    pressure_unit: str = "mmHg",
     heart_rate: Optional[float] = None,
     blood_pressure_systolic: Optional[float] = None,
     blood_pressure_diastolic: Optional[float] = None,
     oxygen_saturation: Optional[float] = None,
     body_temperature: Optional[float] = None,
     respiratory_rate: Optional[float] = None,
+    measured_at: Optional[datetime] = None,
     historical_readings: Optional[list[dict[str, Any]]] = None,
     other_measurements: Optional[dict[str, Any]] = None,
 ) -> dict:
-    """Validate vital signs, convert units, apply pediatric/adult ranges, compute NEWS2 (adults), and analyze trends."""
+    """Validate vital signs, convert explicit units, apply pediatric/adult/pregnancy rules, compute RCP NEWS2, and analyze trends."""
     result = run_vital_signs_analyzer(
         VitalSignsAnalyzerInput(
             age=age,
             is_pregnant=is_pregnant,
+            gestational_age_weeks=gestational_age_weeks,
+            on_supplemental_oxygen=on_supplemental_oxygen,
+            spo2_scale=spo2_scale,
+            hypercapnic_respiratory_failure=hypercapnic_respiratory_failure,
+            consciousness=consciousness,
             temperature_unit=temperature_unit,
             pressure_unit=pressure_unit,
             heart_rate=heart_rate,
@@ -300,6 +487,7 @@ def vital_signs_analyzer_tool(
             oxygen_saturation=oxygen_saturation,
             body_temperature=body_temperature,
             respiratory_rate=respiratory_rate,
+            measured_at=measured_at,
             historical_readings=historical_readings or [],
             other_measurements=other_measurements or {},
         )

@@ -1,0 +1,4 @@
+# Combined core + all optional AI dependencies (NLP + Medical Imaging)
+-r requirements.txt
+-r requirements-nlp.txt
+-r requirements-imaging.txt

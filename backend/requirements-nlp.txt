@@ -1,0 +1,5 @@
+# Optional heavyweight NLP dependencies for TOOL_01 (BioClinicalBERT / ClinicalBERT)
+# Install on CPU or CUDA PyTorch environment:
+#   .\.venv\Scripts\python.exe -m pip install -r backend\requirements-nlp.txt
+transformers>=4.46.0
+torch>=2.5.0

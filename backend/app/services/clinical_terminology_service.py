@@ -105,7 +105,7 @@ CLINICAL_CONCEPTS: tuple[ConceptEntry, ...] = (
         entity_type="SYMPTOM",
         system="SNOMED-CT",
         code="25064002",
-        patterns=(r"\bheadache\b", r"\bmigraine\b", r"\bmal de t[êe]te\b", r"\bc[ée]phal[ée]es?\b"),
+        patterns=(r"\bheadaches?\b", r"\bmigraines?\b", r"\bmal de t[êe]te\b", r"\bc[ée]phal[ée]es?\b"),
     ),
     ConceptEntry(
         canonical="Altered mental status",
@@ -284,15 +284,15 @@ CLINICAL_CONCEPTS: tuple[ConceptEntry, ...] = (
     ConceptEntry(
         canonical="penicillin",
         entity_type="ALLERGY",
-        system="RxNorm",
-        code="70618",
+        system="SNOMED-CT",
+        code="91936005",
         patterns=(r"\bpenicillin\b", r"\bp[ée]nicilline\b"),
     ),
     ConceptEntry(
         canonical="amoxicillin",
         entity_type="ALLERGY",
-        system="RxNorm",
-        code="723",
+        system="SNOMED-CT",
+        code="294505008",
         patterns=(r"\bamoxicillin\b", r"\bamoxicilline\b"),
     ),
     # Anatomical Locations (SNOMED-CT)
@@ -308,9 +308,16 @@ CLINICAL_CONCEPTS: tuple[ConceptEntry, ...] = (
     ConceptEntry("leg", "ANATOMY", "SNOMED-CT", "61685007", (r"\bleg\b", r"\bjambe\b")),
 )
 
+TERMINOLOGY_VERSIONS: dict[str, str] = {
+    "SNOMED-CT": "SNOMED-CT-2025-INT-subset",
+    "ICD-10-CM": "ICD-10-CM-2025-subset",
+    "RxNorm": "RxNorm-2025-subset",
+}
+
 NEGATION_CUES = (
     r"\bno\b",
-    r"\bnot\b",
+    r"\bnot experiencing\b",
+    r"\bnot having\b",
     r"\bdon't have\b",
     r"\bdo not have\b",
     r"\bdoesn't have\b",
@@ -322,15 +329,26 @@ NEGATION_CUES = (
     r"\bwithout\b",
     r"\bnegative for\b",
     r"\babsent\b",
-    r"\bruled out\b",
     r"\bpas de\b",
     r"\bpas d'",
     r"\bn'ai pas\b",
     r"\bn'a pas\b",
+    r"\bne pr[ée]sente pas\b",
+    r"\bn'a jamais eu\b",
+    r"\baucun ant[ée]c[ée]dent d[e']?\b",
     r"\bnie\b",
     r"\bsans\b",
     r"\baucun(?:e)?\b",
     r"\babsence de\b",
+)
+
+# Phrases that must NOT be treated as negation (e.g. "cannot be ruled out", "not only ... but also")
+NON_NEGATION_OVERRIDES = (
+    r"\bnot only\b",
+    r"\bnon seulement\b",
+    r"\bcannot be ruled out\b",
+    r"\bcan't be ruled out\b",
+    r"\bne peut pas [êe]tre [ée]cart[ée]\b",
 )
 
 UNCERTAINTY_CUES = (
@@ -339,11 +357,34 @@ UNCERTAINTY_CUES = (
     r"\buncertain\b",
     r"\bmaybe\b",
     r"\bsuspected\b",
-    r"\bintermittent\b",
     r"\bunclear\b",
+    r"\bcannot be ruled out\b",
+    r"\bcan't be ruled out\b",
     r"\bpeut-[êe]tre\b",
     r"\bprobable\b",
     r"\bsuspect[ée]?\b",
+)
+
+RESOLVED_CUES = (
+    r"\bstopped\b",
+    r"\bresolved\b",
+    r"\bsubsided\b",
+    r"\bwent away\b",
+    r"\bno longer\b",
+    r"\bearlier\b.*\bstopped\b",
+    r"\ba disparu\b",
+    r"\bs'est arr[êe]t[ée]\b",
+    r"\br[ée]solu\b",
+)
+
+RECURRENT_CUES = (
+    r"\bsometimes\b",
+    r"\bintermittent(?:ly)?\b",
+    r"\boccasionally\b",
+    r"\brecurrent\b",
+    r"\bcomes and goes\b",
+    r"\bparfois\b",
+    r"\bintermittent(?:e)?\b",
 )
 
 HISTORICAL_CUES = (
@@ -354,25 +395,31 @@ HISTORICAL_CUES = (
     r"\bchildhood\b",
     r"\byears ago\b",
     r"\bused to have\b",
-    r"\bresolved\b",
     r"\bant[ée]c[ée]dents?\b",
     r"\bancien(?:ne)?\b",
     r"\bautrefois\b",
     r"\bil y a \d+ ans\b",
+    r"\bpendant l'enfance\b",
 )
 
 CURRENT_CUES = (
     r"\bcurrently\b",
+    r"\bexperiencing\b",
     r"\btoday\b",
+    r"\bright now\b",
     r"\bnow\b",
     r"\bacute\b",
     r"\bonset\b",
+    r"\bhave\b",
+    r"\bhas\b",
     r"\bfor \d+\b",
+    r"\bfor two\b",
     r"\bsince\b",
     r"\bactuellement\b",
     r"\baujourd'hui\b",
     r"\bdepuis\b",
     r"\bce matin\b",
+    r"\bj'ai\b",
 )
 
 SEVERITY_CUES = (
@@ -382,17 +429,42 @@ SEVERITY_CUES = (
     (r"\bmild\b|\bl[ée]ger(?:e)?\b", "mild"),
 )
 
+CONTRASTIVE_SPLIT = r"[.;\n]|\bbut\b|\bhowever\b|\balthough\b|\bmais\b|\bcependant\b|\btoutefois\b"
+
 
 def _clause_before(text_lower: str, match_start: int) -> str:
-    window = text_lower[max(0, match_start - 48) : match_start]
-    # Restrict scope to the current clause or coordination boundary
-    parts = re.split(r"[.;,\n]|\bbut\b|\bhowever\b|\bmais\b", window)
+    window = text_lower[max(0, match_start - 72) : match_start]
+    parts = re.split(CONTRASTIVE_SPLIT, window)
     return parts[-1]
 
 
-def _has_cue_before(text_lower: str, match_start: int, cues: tuple[str, ...]) -> bool:
-    clause = _clause_before(text_lower, match_start)
-    return any(re.search(cue, clause) for cue in cues)
+def _clause_after(text_lower: str, match_end: int) -> str:
+    window = text_lower[match_end : match_end + 48]
+    return re.split(CONTRASTIVE_SPLIT, window)[0]
+
+
+def _is_negated(text_lower: str, match_start: int, match_end: int) -> tuple[bool, bool]:
+    """Return (negated, uncertain) with clause/coordination scope and override guards."""
+    before = _clause_before(text_lower, match_start)
+    after = _clause_after(text_lower, match_end)
+    full_clause = f"{before} {after}"
+
+    # Guard: "Chest pain cannot be ruled out" -> NOT negated, uncertain=True
+    # Guard: "Not only chest pain..." -> NOT negated
+    if any(re.search(ov, full_clause) for ov in NON_NEGATION_OVERRIDES):
+        is_uncertain = any(re.search(cue, full_clause) for cue in UNCERTAINTY_CUES)
+        return False, is_uncertain
+
+    # Check direct negation in current clause (propagates across "or" / "and" / "ou" / "ni")
+    if any(re.search(cue, before) for cue in NEGATION_CUES):
+        return True, False
+
+    # Post-verbal ruled-out only when not preceded by "cannot/can't"
+    if re.search(r"\b(?:is|was)?\s*ruled out\b", after) and not re.search(r"\bcannot\b|\bcan't\b", after):
+        return True, False
+
+    is_uncertain = any(re.search(cue, full_clause) for cue in UNCERTAINTY_CUES)
+    return False, is_uncertain
 
 
 def _infer_temporal_status(
@@ -400,18 +472,27 @@ def _infer_temporal_status(
     match_start: int,
     match_end: int,
     entity_type: str,
-) -> Literal["current", "historical", "unknown"]:
+) -> tuple[Literal["current", "historical", "resolved", "unknown"], bool]:
+    """Return (temporal_status, recurrent) without forcing ambiguous phrases into 'current'."""
     before = _clause_before(text_lower, match_start)
-    after = re.split(r"[.;,\n]|\bbut\b|\bmais\b", text_lower[match_end : match_end + 36])[0]
+    after = _clause_after(text_lower, match_end)
+    # Check full sentence too for resolved cues like "I had chest pain earlier, but it has stopped."
+    sentence_start = max(text_lower.rfind(".", 0, match_start), text_lower.rfind("\n", 0, match_start)) + 1
+    sentence_end = text_lower.find(".", match_end)
+    sentence = text_lower[sentence_start : (sentence_end if sentence_end != -1 else len(text_lower))]
     scope = f"{before} {after}"
 
+    recurrent = any(re.search(cue, scope) for cue in RECURRENT_CUES)
+
+    if any(re.search(cue, sentence) for cue in RESOLVED_CUES):
+        return "resolved", recurrent
     if any(re.search(cue, scope) for cue in HISTORICAL_CUES):
-        return "historical"
-    if any(re.search(cue, scope) for cue in CURRENT_CUES):
-        return "current"
+        return "historical", recurrent
+    if recurrent or any(re.search(cue, scope) for cue in CURRENT_CUES):
+        return "current", recurrent
     if entity_type == "CONDITION":
-        return "historical"
-    return "current"
+        return "historical", recurrent
+    return "unknown", recurrent
 
 
 def _extract_severity_near(text_lower: str, match_start: int) -> Optional[str]:
@@ -420,6 +501,23 @@ def _extract_severity_near(text_lower: str, match_start: int) -> Optional[str]:
         if re.search(pattern, window):
             return label
     return None
+
+
+def _compute_entity_confidence(
+    *,
+    mapped: bool,
+    uncertain: bool,
+    temporal_status: str,
+    negated: bool,
+) -> float:
+    score = 0.88 if mapped else 0.58
+    if uncertain:
+        score -= 0.28
+    if temporal_status == "unknown":
+        score -= 0.12
+    if negated:
+        score -= 0.02
+    return round(max(0.25, min(0.96, score)), 4)
 
 
 def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntity], set[str]]:
@@ -438,41 +536,59 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
     for entry in CLINICAL_CONCEPTS:
         for pattern in entry.patterns:
             for m in re.finditer(pattern, text_lower):
-                negated = _has_cue_before(text_lower, m.start(), NEGATION_CUES)
-                uncertain = _has_cue_before(text_lower, m.start(), UNCERTAINTY_CUES)
+                negated, uncertain = _is_negated(text_lower, m.start(), m.end())
                 severity = _extract_severity_near(text_lower, m.start())
 
-                dedup_key = (entry.canonical, entry.entity_type, negated)
+                # If a medication appears inside an explicit allergy clause, tag as ALLERGY
+                effective_type = entry.entity_type
+                effective_system = entry.system
+                effective_code: Optional[str] = entry.code
+                preceding = text_lower[max(0, m.start() - 25) : m.start()]
+                if effective_type == "MEDICATION" and re.search(r"allerg", preceding):
+                    effective_type = "ALLERGY"
+                    # Do not reuse RxNorm medication code as a universal allergy code
+                    effective_system = "UNMAPPED"  # type: ignore[assignment]
+                    effective_code = None
+
+                dedup_key = (entry.canonical, effective_type, negated)
                 if dedup_key in seen_spans:
                     continue
                 seen_spans.add(dedup_key)
 
-                # If a medication appears inside an explicit allergy clause, tag as ALLERGY
-                effective_type = entry.entity_type
-                preceding = text_lower[max(0, m.start() - 25) : m.start()]
-                if effective_type == "MEDICATION" and re.search(r"allerg", preceding):
-                    effective_type = "ALLERGY"
-
-                temporal_status = _infer_temporal_status(text_lower, m.start(), m.end(), effective_type)
-                ent_confidence = 0.55 if uncertain else 0.90
+                temporal_status, recurrent = _infer_temporal_status(
+                    text_lower, m.start(), m.end(), effective_type
+                )
+                is_mapped = effective_system != "UNMAPPED" and effective_code is not None
+                ent_confidence = _compute_entity_confidence(
+                    mapped=is_mapped,
+                    uncertain=uncertain,
+                    temporal_status=temporal_status,
+                    negated=negated,
+                )
 
                 entities.append(
                     NormalizedClinicalEntity(
                         surface_text=text[m.start() : m.end()],
                         canonical_term=entry.canonical,
+                        preferred_display=entry.canonical,
                         entity_type=effective_type,
-                        terminology_system=entry.system,
-                        concept_code=entry.code,
+                        terminology_system=effective_system,
+                        concept_code=effective_code,
+                        terminology_version=TERMINOLOGY_VERSIONS.get(effective_system),
+                        mapping_method="exact_terminology_lookup" if is_mapped else "unmapped",
+                        mapping_confidence=0.92 if is_mapped else 0.0,
+                        mapping_status="mapped" if is_mapped else "unmapped",
                         negated=negated,
                         uncertain=uncertain,
                         temporal_status=temporal_status,
+                        recurrent=recurrent,
                         severity=severity,
                         confidence=ent_confidence,
                         start_char=m.start(),
                         end_char=m.end(),
                     )
                 )
-                if entry.is_warning_sign and not negated and temporal_status != "historical":
+                if entry.is_warning_sign and not negated and temporal_status not in ("historical", "resolved"):
                     warning_signs.add(entry.canonical)
 
     return entities, warning_signs
@@ -489,22 +605,48 @@ def normalize_llm_term(
     lower = cleaned.lower()
     for entry in CLINICAL_CONCEPTS:
         if entry.canonical.lower() == lower or any(re.search(p, lower) for p in entry.patterns):
+            if entity_type == "ALLERGY" and entry.system == "RxNorm":
+                return NormalizedClinicalEntity(
+                    surface_text=cleaned,
+                    canonical_term=entry.canonical,
+                    preferred_display=entry.canonical,
+                    entity_type=entity_type,
+                    terminology_system="UNMAPPED",
+                    concept_code=None,
+                    mapping_method="unmapped",
+                    mapping_confidence=0.0,
+                    mapping_status="unmapped",
+                    negated=negated,
+                    confidence=0.58,
+                )
             return NormalizedClinicalEntity(
                 surface_text=cleaned,
                 canonical_term=entry.canonical,
+                preferred_display=entry.canonical,
                 entity_type=entity_type,
                 terminology_system=entry.system,
                 concept_code=entry.code,
+                terminology_version=TERMINOLOGY_VERSIONS.get(entry.system),
+                mapping_method="llm_normalized_lookup",
+                mapping_confidence=0.88,
+                mapping_status="mapped",
                 negated=negated,
+                confidence=0.84,
             )
 
     return NormalizedClinicalEntity(
         surface_text=cleaned,
         canonical_term=cleaned,
+        preferred_display=None,
         entity_type=entity_type,
         terminology_system="UNMAPPED",
         concept_code=None,
+        terminology_version=None,
+        mapping_method="unmapped",
+        mapping_confidence=0.0,
+        mapping_status="unmapped",
         negated=negated,
+        confidence=0.55,
     )
 
 

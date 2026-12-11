@@ -1,0 +1,8 @@
+# Optional heavyweight Computer Vision & DICOM decoder dependencies for TOOL_03
+# For CUDA GPU support, install PyTorch from https://pytorch.org/get-started/locally/ first.
+torch>=2.5.0
+torchvision>=0.20.0
+torchxrayvision>=1.3.0
+monai>=1.4.0
+pylibjpeg>=2.0.0
+pylibjpeg-libjpeg>=2.2.0

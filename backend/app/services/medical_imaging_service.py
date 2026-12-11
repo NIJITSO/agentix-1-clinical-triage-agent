@@ -1,6 +1,8 @@
-"""Medical image preprocessing, DICOM metadata extraction, and optional CV model routing."""
+"""Medical image preprocessing (PNG/JPEG, DICOM, CT HU windowing, MRI z-score) and optional CV inference."""
 
+import importlib.util
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -9,129 +11,408 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from app.config import settings
+from app.models.triage import ModelExecutionStatus
 
 logger = logging.getLogger("agentix.imaging")
-
-TARGET_IMAGE_SIZE = (224, 224)
 
 
 @dataclass
 class PreprocessedImageResult:
-    tensor_2d: np.ndarray
+    tensor: np.ndarray
     dicom_metadata: dict[str, Any]
     preprocessing_summary: dict[str, Any]
+    ct_windowing: Optional[dict[str, Any]] = None
+    mri_metadata: Optional[dict[str, Any]] = None
+    warnings: list[str] | None = None
 
 
 def select_imaging_pipeline(image_type: str, clinical_context: Optional[str] = None) -> str:
-    """Select appropriate medical imaging model architecture based on modality and clinical task."""
+    """Select intended imaging pipeline by modality and clinical task."""
     ctx = (clinical_context or "").lower()
     if "segment" in ctx or "lesion" in ctx or "tumor" in ctx:
         return "nnunet_segmentation"
     if image_type == "X-ray":
         return "densenet121_cxr"
-    if image_type in ("CT", "MRI"):
-        return "monai_vit_volumetric"
-    return "monai_general_classifier"
+    if image_type == "CT":
+        return "ct_volumetric_model"
+    if image_type == "MRI":
+        return "mri_sequence_model"
+    return "general_imaging_model"
 
 
-def preprocess_medical_image(path: Path) -> PreprocessedImageResult:
-    """Load PNG/JPEG or DICOM, extract metadata, correct orientation, invert MONOCHROME1, resize, and normalize."""
-    ext = path.suffix.lower()
-    dicom_meta: dict[str, Any] = {}
-    orientation_corrected = False
+def _compute_edge_sharpness_proxy(gray_2d: np.ndarray) -> float:
+    if gray_2d.shape[0] < 3 or gray_2d.shape[1] < 3:
+        return 0.0
+    dx = np.diff(gray_2d, axis=1)
+    dy = np.diff(gray_2d, axis=0)
+    return round(float(0.5 * (np.mean(np.abs(dx)) + np.mean(np.abs(dy)))), 4)
+
+
+def _preprocess_standard_image(
+    path: Path,
+    *,
+    target_size: tuple[int, int] = (224, 224),
+    preserve_rgb: bool = False,
+) -> PreprocessedImageResult:
+    """Validate, verify corruption, correct EXIF, preserve aspect ratio (pad), and normalize PNG/JPEG."""
+    # Verify file is not corrupted before full decode
+    with Image.open(path) as probe:
+        probe.verify()
+
+    with Image.open(path) as img:
+        transposed = ImageOps.exif_transpose(img)
+        orientation_corrected = transposed is not img
+        orig_w, orig_h = transposed.size
+        orig_mode = transposed.mode
+
+        if preserve_rgb:
+            converted = transposed.convert("RGB")
+            padded = ImageOps.pad(converted, target_size, method=Image.Resampling.BILINEAR, color=(0, 0, 0))
+            tensor = np.asarray(padded, dtype=np.float32) / 255.0
+            gray_for_metrics = np.mean(tensor, axis=-1)
+            channels = 3
+        else:
+            converted = transposed.convert("L")
+            padded = ImageOps.pad(converted, target_size, method=Image.Resampling.BILINEAR, color=0)
+            tensor = np.asarray(padded, dtype=np.float32) / 255.0
+            gray_for_metrics = tensor
+            channels = 1
+
+    clipping_frac = float(np.mean((gray_for_metrics <= 0.01) | (gray_for_metrics >= 0.99)))
+    summary = {
+        "pipeline": "standard_2d_aspect_preserved",
+        "original_dimensions": [int(orig_w), int(orig_h)],
+        "original_mode": orig_mode,
+        "resized_dimensions": [int(target_size[0]), int(target_size[1])],
+        "channels": channels,
+        "aspect_ratio_preserved": True,
+        "normalized_range": [round(float(np.min(tensor)), 4), round(float(np.max(tensor)), 4)],
+        "mean_intensity": round(float(np.mean(gray_for_metrics)), 4),
+        "std_intensity": round(float(np.std(gray_for_metrics)), 4),
+        "clipping_fraction": round(clipping_frac, 4),
+        "edge_sharpness_proxy": _compute_edge_sharpness_proxy(gray_for_metrics),
+        "orientation_corrected": orientation_corrected,
+        "photometric_inverted": False,
+    }
+    return PreprocessedImageResult(tensor=tensor, dicom_metadata={}, preprocessing_summary=summary)
+
+
+def _preprocess_dicom(
+    path: Path,
+    *,
+    image_type: str,
+    target_size: tuple[int, int] = (224, 224),
+    ct_window_level: float = 40.0,
+    ct_window_width: float = 400.0,
+) -> PreprocessedImageResult:
+    """Decode DICOM (without exposing PHI), apply slope/intercept, padding, VOI LUT, and modality-specific normalization."""
+    import pydicom
+    from pydicom.pixels import apply_voi_lut
+
+    ds = pydicom.dcmread(str(path))
+    modality = str(getattr(ds, "Modality", image_type)).upper()
+    warnings: list[str] = []
+
+    # Scrubbed technical/structural DICOM metadata (no PatientName, PatientID, DOB)
+    num_frames = int(getattr(ds, "NumberOfFrames", 1) or 1)
+    pixel_spacing = [float(x) for x in getattr(ds, "PixelSpacing", [])] if hasattr(ds, "PixelSpacing") else None
+    slice_thickness = float(getattr(ds, "SliceThickness", 0.0)) if hasattr(ds, "SliceThickness") else None
+
+    dicom_meta: dict[str, Any] = {
+        "Modality": modality,
+        "StudyInstanceUID": str(getattr(ds, "StudyInstanceUID", "")) or None,
+        "SeriesInstanceUID": str(getattr(ds, "SeriesInstanceUID", "")) or None,
+        "SOPInstanceUID": str(getattr(ds, "SOPInstanceUID", "")) or None,
+        "ViewPosition": str(getattr(ds, "ViewPosition", "")) or None,
+        "PatientOrientation": [str(x) for x in getattr(ds, "PatientOrientation", [])] if hasattr(ds, "PatientOrientation") else None,
+        "ImageOrientationPatient": [float(x) for x in getattr(ds, "ImageOrientationPatient", [])] if hasattr(ds, "ImageOrientationPatient") else None,
+        "PhotometricInterpretation": str(getattr(ds, "PhotometricInterpretation", "")) or None,
+        "PixelSpacing": pixel_spacing,
+        "SliceThickness": slice_thickness,
+        "NumberOfFrames": num_frames,
+        "Rows": int(getattr(ds, "Rows", 0)) or None,
+        "Columns": int(getattr(ds, "Columns", 0)) or None,
+    }
+
+    try:
+        raw_arr = ds.pixel_array
+    except Exception as exc:
+        raise RuntimeError(
+            f"Unable to decode DICOM pixel data (TransferSyntax={getattr(ds.file_meta, 'TransferSyntaxUID', 'unknown')}): {exc}"
+        ) from exc
+
+    # Handle multi-frame DICOM by taking middle frame for 2D preview while recording frame count
+    arr = raw_arr.astype(np.float32)
+    if arr.ndim == 3 and num_frames > 1:
+        arr = arr[arr.shape[0] // 2]
+    elif arr.ndim == 3:
+        arr = np.mean(arr, axis=-1)
+
+    # PixelPaddingValue masking
+    padding_val = getattr(ds, "PixelPaddingValue", None)
+    if padding_val is not None:
+        arr = np.where(arr == float(padding_val), np.min(arr), arr)
+
+    photometric = str(getattr(ds, "PhotometricInterpretation", "")).upper()
     photometric_inverted = False
+    ct_windowing_info: Optional[dict[str, Any]] = None
+    mri_info: Optional[dict[str, Any]] = None
 
-    if ext in (".dcm", ".dicom"):
-        import pydicom
-
-        ds = pydicom.dcmread(str(path))
-        dicom_meta = {
-            "Modality": str(getattr(ds, "Modality", "Unknown")),
-            "StudyInstanceUID": str(getattr(ds, "StudyInstanceUID", "")) or None,
-            "SeriesInstanceUID": str(getattr(ds, "SeriesInstanceUID", "")) or None,
-            "ViewPosition": str(getattr(ds, "ViewPosition", "")) or None,
-            "PatientOrientation": str(getattr(ds, "PatientOrientation", "")) or None,
-            "PhotometricInterpretation": str(getattr(ds, "PhotometricInterpretation", "")) or None,
-            "Rows": int(getattr(ds, "Rows", 0)) or None,
-            "Columns": int(getattr(ds, "Columns", 0)) or None,
+    # Modality-specific pipelines
+    if modality == "CT" or image_type == "CT":
+        slope = float(getattr(ds, "RescaleSlope", 1.0))
+        intercept = float(getattr(ds, "RescaleIntercept", 0.0))
+        hu_arr = arr * slope + intercept
+        low_hu = ct_window_level - ct_window_width / 2.0
+        high_hu = ct_window_level + ct_window_width / 2.0
+        windowed = np.clip((hu_arr - low_hu) / (high_hu - low_hu), 0.0, 1.0)
+        ct_windowing_info = {
+            "hounsfield_units_applied": True,
+            "rescale_slope": slope,
+            "rescale_intercept": intercept,
+            "window_level": ct_window_level,
+            "window_width": ct_window_width,
+            "hu_range_observed": [round(float(np.min(hu_arr)), 1), round(float(np.max(hu_arr)), 1)],
         }
-        arr = ds.pixel_array.astype(np.float32)
-        if arr.ndim == 3:
-            arr = arr[0] if arr.shape[0] < arr.shape[-1] else np.mean(arr, axis=-1)
-
+        norm_2d = windowed
+        pipeline_label = "ct_hounsfield_windowing"
+    elif modality in ("MR", "MRI") or image_type == "MRI":
+        seq = str(getattr(ds, "ScanningSequence", "")) or None
+        series_desc = str(getattr(ds, "SeriesDescription", "")) or None
+        tr = float(getattr(ds, "RepetitionTime", 0.0)) if hasattr(ds, "RepetitionTime") else None
+        te = float(getattr(ds, "EchoTime", 0.0)) if hasattr(ds, "EchoTime") else None
+        if not seq and not series_desc:
+            warnings.append("Missing MRI sequence metadata (ScanningSequence / SeriesDescription).")
+        mri_info = {
+            "SeriesDescription": series_desc,
+            "ScanningSequence": seq,
+            "RepetitionTime_ms": tr,
+            "EchoTime_ms": te,
+            "normalization": "sequence_z_score_clipped",
+        }
+        mean_v, std_v = float(np.mean(arr)), float(np.std(arr))
+        z = (arr - mean_v) / std_v if std_v > 1e-6 else np.zeros_like(arr)
+        norm_2d = np.clip((z + 3.0) / 6.0, 0.0, 1.0)
+        pipeline_label = "mri_sequence_zscore"
+    else:
+        # X-ray / CR / DX: Rescale + VOI LUT + MONOCHROME1/2
+        if hasattr(ds, "WindowCenter") and hasattr(ds, "WindowWidth"):
+            try:
+                voi = apply_voi_lut(raw_arr, ds).astype(np.float32)
+                if voi.ndim == 3:
+                    voi = voi[0]
+                arr = voi
+            except Exception:
+                pass
         slope = float(getattr(ds, "RescaleSlope", 1.0))
         intercept = float(getattr(ds, "RescaleIntercept", 0.0))
         arr = arr * slope + intercept
-
-        if str(getattr(ds, "PhotometricInterpretation", "")).upper() == "MONOCHROME1":
+        if photometric == "MONOCHROME1":
             arr = np.max(arr) - arr
             photometric_inverted = True
-
-        orig_h, orig_w = arr.shape[:2]
         min_v, max_v = float(np.min(arr)), float(np.max(arr))
-        norm = (arr - min_v) / (max_v - min_v) if max_v > min_v else np.zeros_like(arr)
-        pil_img = Image.fromarray((norm * 255.0).astype(np.uint8), mode="L")
-        resized = pil_img.resize(TARGET_IMAGE_SIZE, Image.Resampling.BILINEAR)
-        tensor = np.asarray(resized, dtype=np.float32) / 255.0
-    else:
-        with Image.open(path) as img:
-            transposed = ImageOps.exif_transpose(img)
-            orientation_corrected = transposed is not img
-            gray = transposed.convert("L")
-            orig_w, orig_h = gray.size
-            resized = gray.resize(TARGET_IMAGE_SIZE, Image.Resampling.BILINEAR)
-            tensor = np.asarray(resized, dtype=np.float32) / 255.0
+        norm_2d = (arr - min_v) / (max_v - min_v) if max_v > min_v else np.zeros_like(arr)
+        pipeline_label = "xray_dicom_voi_normalized"
 
-    clipping_frac = float(np.mean((tensor <= 0.01) | (tensor >= 0.99)))
+    orig_h, orig_w = norm_2d.shape[:2]
+    pil_img = Image.fromarray((np.clip(norm_2d, 0.0, 1.0) * 255.0).astype(np.uint8), mode="L")
+    padded = ImageOps.pad(pil_img, target_size, method=Image.Resampling.BILINEAR, color=0)
+    tensor = np.asarray(padded, dtype=np.float32) / 255.0
+
     summary = {
+        "pipeline": pipeline_label,
         "original_dimensions": [int(orig_w), int(orig_h)],
-        "resized_dimensions": list(TARGET_IMAGE_SIZE),
+        "resized_dimensions": [int(target_size[0]), int(target_size[1])],
+        "channels": 1,
+        "aspect_ratio_preserved": True,
         "normalized_range": [round(float(np.min(tensor)), 4), round(float(np.max(tensor)), 4)],
         "mean_intensity": round(float(np.mean(tensor)), 4),
         "std_intensity": round(float(np.std(tensor)), 4),
-        "clipping_fraction": round(clipping_frac, 4),
-        "orientation_corrected": orientation_corrected,
+        "clipping_fraction": round(float(np.mean((tensor <= 0.01) | (tensor >= 0.99))), 4),
+        "edge_sharpness_proxy": _compute_edge_sharpness_proxy(tensor),
+        "orientation_corrected": False,
         "photometric_inverted": photometric_inverted,
     }
     return PreprocessedImageResult(
-        tensor_2d=tensor,
+        tensor=tensor,
         dicom_metadata=dicom_meta,
         preprocessing_summary=summary,
+        ct_windowing=ct_windowing_info,
+        mri_metadata=mri_info,
+        warnings=warnings or None,
     )
 
 
-def run_cv_inference_if_available(
+def preprocess_medical_image(
+    path: Path,
     *,
-    preprocessed: PreprocessedImageResult,
-    pipeline_name: str,
-) -> tuple[str, list[dict[str, Any]], Optional[float]]:
-    """Run TorchXRayVision DenseNet-121 / MONAI inference if enabled and installed.
+    image_type: str = "X-ray",
+    target_size: tuple[int, int] = (224, 224),
+    preserve_rgb: bool = False,
+    ct_window_level: float = 40.0,
+    ct_window_width: float = 400.0,
+) -> PreprocessedImageResult:
+    """Dispatch to DICOM or PNG/JPEG preprocessing with aspect-ratio preservation."""
+    ext = path.suffix.lower()
+    if ext in (".dcm", ".dicom"):
+        return _preprocess_dicom(
+            path,
+            image_type=image_type,
+            target_size=target_size,
+            ct_window_level=ct_window_level,
+            ct_window_width=ct_window_width,
+        )
+    return _preprocess_standard_image(path, target_size=target_size, preserve_rgb=preserve_rgb)
 
-    Never fabricates pathology detections when PyTorch/MONAI weights are absent.
-    """
-    if not settings.enable_imaging_models:
-        return "preprocessing_only_cv_models_disabled", [], None
 
-    try:
-        import torch  # type: ignore
+class MedicalImagingModelRunner:
+    """Lazy loader & honest inference runner for optional DenseNet-121 / CT / MRI / nnU-Net models."""
 
-        if pipeline_name == "densenet121_cxr":
+    def __init__(self) -> None:
+        self._cxr_model: Any = None
+        self._cxr_labels: list[str] = []
+        self._cxr_device: str = "cpu"
+        self._cxr_checked: bool = False
+        self._cxr_loaded: bool = False
+        self._cxr_error: Optional[str] = None
+
+    @staticmethod
+    def _cxr_deps_installed() -> bool:
+        return (
+            importlib.util.find_spec("torch") is not None
+            and importlib.util.find_spec("torchxrayvision") is not None
+        )
+
+    def run_inference(
+        self,
+        *,
+        preprocessed: PreprocessedImageResult,
+        pipeline_name: str,
+    ) -> tuple[str, list[dict[str, Any]], Optional[float], ModelExecutionStatus]:
+        """Execute CV model inference when genuinely installed, weighted, and loaded."""
+        if pipeline_name in ("ct_volumetric_model", "mri_sequence_model", "nnunet_segmentation", "general_imaging_model"):
+            reason = (
+                f"Pipeline '{pipeline_name}' has no trained model weights or runtime configured."
+            )
+            return (
+                "preprocessing_only",
+                [],
+                None,
+                ModelExecutionStatus(
+                    model_identifier=pipeline_name,
+                    model_configured=False,
+                    dependencies_installed=False,
+                    weights_available=False,
+                    model_loaded=False,
+                    device="cpu",
+                    inference_status="unavailable",
+                    fallback_reason=reason,
+                ),
+            )
+
+        # Chest X-ray DenseNet-121 via torchxrayvision
+        checkpoint = settings.imaging_checkpoint
+        deps_ok = self._cxr_deps_installed()
+
+        if not settings.enable_imaging_models:
+            return (
+                "preprocessing_only",
+                [],
+                None,
+                ModelExecutionStatus(
+                    model_identifier=checkpoint,
+                    model_configured=False,
+                    dependencies_installed=deps_ok,
+                    weights_available=False,
+                    model_loaded=False,
+                    device="cpu",
+                    inference_status="disabled",
+                    fallback_reason="AGENTIX_ENABLE_IMAGING_MODELS is false.",
+                ),
+            )
+
+        if not deps_ok:
+            return (
+                "preprocessing_only",
+                [],
+                None,
+                ModelExecutionStatus(
+                    model_identifier=checkpoint,
+                    model_configured=True,
+                    dependencies_installed=False,
+                    weights_available=False,
+                    model_loaded=False,
+                    device="cpu",
+                    inference_status="unavailable",
+                    fallback_reason="Optional imaging dependencies ('torch', 'torchxrayvision') are not installed.",
+                ),
+            )
+
+        try:
+            import torch  # type: ignore
             import torchxrayvision as xrv  # type: ignore
 
-            model = xrv.models.DenseNet(weights="densenet121-res224-all")
-            model.eval()
-            img_scaled = (preprocessed.tensor_2d * 2048.0) - 1024.0
-            inp = torch.from_numpy(img_scaled).unsqueeze(0).unsqueeze(0).float()
-            with torch.no_grad():
-                preds = model(inp)[0].cpu().numpy()
-            predictions = [
-                {"abnormality": label, "probability": round(float(prob), 4)}
-                for label, prob in zip(model.pathologies, preds)
-                if float(prob) >= 0.5
-            ]
-            top_conf = round(float(np.max(preds)), 4) if len(preds) else None
-            return "torchxrayvision_densenet121", predictions, top_conf
-    except Exception as exc:
-        logger.info("Optional CV model runtime unavailable (%s); returning preprocessing telemetry only.", exc)
+            if not self._cxr_checked:
+                self._cxr_checked = True
+                self._cxr_device = "cuda" if torch.cuda.is_available() else "cpu"
+                self._cxr_model = xrv.models.DenseNet(weights=checkpoint)
+                self._cxr_model.eval()
+                self._cxr_model.to(self._cxr_device)
+                self._cxr_labels = list(getattr(self._cxr_model, "pathologies", []))
+                self._cxr_loaded = True
 
-    return "preprocessing_only_no_cv_weights_installed", [], None
+            if not self._cxr_loaded or self._cxr_model is None:
+                raise RuntimeError(self._cxr_error or "DenseNet-121 model failed to load.")
+
+            t0 = time.perf_counter()
+            tensor_2d = preprocessed.tensor if preprocessed.tensor.ndim == 2 else np.mean(preprocessed.tensor, axis=-1)
+            img_scaled = (tensor_2d * 2048.0) - 1024.0
+            inp = torch.from_numpy(img_scaled).unsqueeze(0).unsqueeze(0).float().to(self._cxr_device)
+            with torch.no_grad():
+                preds = self._cxr_model(inp)[0].detach().cpu().numpy()
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+            predictions = [
+                {"abnormality": label, "raw_score": round(float(prob), 4)}
+                for label, prob in zip(self._cxr_labels, preds)
+                if label and float(prob) >= 0.5
+            ]
+            top_score = round(float(np.max(preds)), 4) if len(preds) else None
+            return (
+                f"torchxrayvision:{checkpoint}",
+                predictions,
+                top_score,
+                ModelExecutionStatus(
+                    model_identifier=checkpoint,
+                    model_configured=True,
+                    dependencies_installed=True,
+                    weights_available=True,
+                    model_loaded=True,
+                    device=self._cxr_device,
+                    inference_status="completed",
+                    inference_duration_ms=elapsed_ms,
+                    model_labels=self._cxr_labels,
+                ),
+            )
+        except Exception as exc:
+            self._cxr_loaded = False
+            self._cxr_error = f"DenseNet-121 loading/inference failed: {exc}"
+            logger.warning("%s", self._cxr_error)
+            return (
+                "preprocessing_only",
+                [],
+                None,
+                ModelExecutionStatus(
+                    model_identifier=checkpoint,
+                    model_configured=True,
+                    dependencies_installed=True,
+                    weights_available=False,
+                    model_loaded=False,
+                    device=self._cxr_device,
+                    inference_status="failed",
+                    fallback_reason=self._cxr_error,
+                ),
+            )
+
+
+imaging_model_runner = MedicalImagingModelRunner()

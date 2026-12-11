@@ -55,7 +55,10 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
     if any("breath" in s or "dyspnea" in s for s in norm_symptoms):
         risk_factors.append("Reported respiratory distress / dyspnea")
 
-    if age is not None and age < 16:
+    if age is None:
+        news2_score = None
+        news2_band = "age_unspecified_eligibility_unconfirmed"
+    elif age < 16:
         news2_score = None
         news2_band = "not_applicable_pediatric (<16y)"
     elif scores.news2_score is not None:
