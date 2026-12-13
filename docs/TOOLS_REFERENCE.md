@@ -1,6 +1,6 @@
 # Agentix_1 — Specialized Tools Reference (`TOOL_01`–`TOOL_08`)
 
-> **Scope note (current):** only TOOL_01, TOOL_02, TOOL_04, TOOL_05, TOOL_06, TOOL_07 and TOOL_08 run in the agent. TOOL_02 runs in the mandatory safety node and is never chosen by the agent. TOOL_03 (imaging), PACS, HL7/FHIR ingestion and the external ML risk model are **future work**; their descriptions below are reference only. See [Future Work](FUTURE_WORK.md).
+> **Scope note (current):** TOOL_01 to TOOL_08 all run in the agent. TOOL_02 runs in the mandatory safety node and is never chosen by the agent. TOOL_03 runs only when the case has an image, the settings allow imaging, and no urgent escalation fired. TOOL_03 uses real `torchxrayvision` chest X-ray weights. PACS, HL7/FHIR ingestion, CT/MRI models and the external ML risk model are **future work**. See [Future Work](FUTURE_WORK.md).
 
 [← Back to Main README](../README.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Production Roadmap →](PRODUCTION_ROADMAP.md)
 
@@ -138,7 +138,8 @@
 - **Operations:**
   - **Preprocessing & Ingestion:** Supports PNG/JPEG (EXIF orientation, corruption detection, aspect-ratio preservation, normalization), DICOM (`pydicom` metadata, rescale slope/intercept, `MONOCHROME1`/`2`, VOI LUT), CT (Hounsfield Units & windowing), MRI (sequence metadata & normalization), multipart upload (`POST /api/triage/upload-image`), and PACS DICOMweb (`QIDO-RS`, `WADO-RS`, `STOW-RS`).
   - **Optional Real `DenseNet-121` Inference:** When `AGENTIX_ENABLE_DENSENET=true` and `requirements-imaging.txt` dependencies are installed, runs `torchxrayvision` `densenet121-res224-all` on chest X-rays, returning raw uncalibrated scores across all 18 supported pathologies (`Atelectasis`, `Consolidation`, `Infiltration`, `Pneumothorax`, `Edema`, `Emphysema`, `Fibrosis`, `Effusion`, `Pneumonia`, `Pleural_Thickening`, `Cardiomegaly`, `Nodule`, `Mass`, `Hernia`, `Lung Lesion`, `Fracture`, `Lung Opacity`, `Enlarged Cardiomediastinum`).
-  - **Honest Limitations:** Model scores are **raw and uncalibrated** (not calibrated clinical probabilities), real inference has only been demonstrated on a **synthetic phantom image** (not a clinical dataset), `Grad-CAM` localization is `False`, and CT/MRI/nnU-Net diagnostic models report `inference_status="unavailable"` until trained weights are supplied.
+  - **Measured Runtime (`evaluation/results/imaging_results.json`, CPU):** model load `237.58 ms` with weights cached on disk, preprocess mean `41.42 ms`, inference mean `224.44 ms` (p50 `216.78 ms`, p95 `293.97 ms`) over 20 runs. Repeat runs give the same scores (delta `0.0`). The agent chose `TOOL_03` on its own in an end-to-end run; the tool returned `success` and the report verification was `supported` with 13 claims checked.
+  - **Honest Limitations:** Model scores are **raw and uncalibrated** (not calibrated clinical probabilities), runtime was measured on public torchxrayvision test images and **not** on a labelled clinical dataset, `Grad-CAM` localization is `False`, and CT/MRI/nnU-Net diagnostic models report `inference_status="unavailable"` until trained weights are supplied.
 - **Example Input (`MedicalImageInput`):**
   ```json
   {
@@ -332,5 +333,5 @@
 ## Phase 3 Evaluation Coverage & Reliability Limitations
 - **`TOOL_01`:** Evaluated separately on controlled English (`micro_f1=0.96`, `macro_f1=0.96`) and French (`micro_f1=0.875`, `macro_f1=0.60`) vignettes in `evaluation/datasets/nlp_eval_en_fr.json`.
 - **`TOOL_02`:** Verified `5/5` (`100%`) against independent `RCP-NEWS2-2017` reference cases (`evaluation/datasets/news2_reference_cases.json`), including Scale 1, Scale 2, `< 16` exclusion, and missing-age exclusion.
-- **`TOOL_03`:** Corrupted-image and unavailable CT/MRI failure paths verified; **external labelled chest X-ray dataset evaluation (`AUROC`/`AUPRC`) is `NOT PERFORMED`** (no external dataset bundled).
+- **`TOOL_03`:** Corrupted-image and unavailable CT/MRI failure paths verified. Real `densenet121-res224-all` CPU inference ran on 4 public test images: load `237.58 ms`, preprocess mean `41.42 ms`, inference mean/p50/p95 `224.44`/`216.78`/`293.97 ms`, repeat score delta `0.0`. **External labelled chest X-ray dataset evaluation (`AUROC`/`AUPRC`) is `NOT PERFORMED`** (no external dataset bundled).
 - **Reliability Suite:** Structured failure cases (empty records, missing vitals, contradictions, invalid units, out-of-range values, corrupted images, invalid FHIR/HL7v2, unconfigured PACS) verified in `tests/test_phase3_evaluation.py`.

@@ -1,6 +1,6 @@
 # Agentix_1 — Full Project Report (Architecture, Results, Tests, Requirements & Recommendations)
 
-> **Scope note (current):** the agent path is TOOL_01, TOOL_02, TOOL_04, TOOL_05, TOOL_06, TOOL_07 and TOOL_08, plus the mandatory safety layer, follow-up questions and report verification. Imaging (TOOL_03/CT/MRI/DenseNet), PACS, HL7/FHIR device ingestion and the external ML risk model are **set aside as future work** and are not connected. See [Future Work](FUTURE_WORK.md).
+> **Scope note (current):** the agent path is TOOL_01 to TOOL_08, plus the mandatory safety layer, follow-up questions and report verification. TOOL_03 runs real `torchxrayvision` chest X-ray weights when an image is attached. The agent runs with a free local model (`qwen2.5:7b-instruct` through Ollama) or with the deterministic rule-based planner. PACS, HL7/FHIR device ingestion, CT/MRI models and the external ML risk model are **set aside as future work** and are not connected. See [Future Work](FUTURE_WORK.md).
 
 [← Back to Main README](../README.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Tools Reference](TOOLS_REFERENCE.md) | [Production Roadmap](PRODUCTION_ROADMAP.md)
 
@@ -57,6 +57,8 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
 - `docs/USER_AND_BUSINESS_GUIDE.md` — Business intelligence, RBAC roles, UI walkthrough, and 8 use cases
 - `docs/TOOLS_REFERENCE.md` — Implementation details and JSON I/O examples for `TOOL_01`–`TOOL_08`
 - `docs/PRODUCTION_ROADMAP.md` — Real-world clinical, security, interoperability, and regulatory roadmap
+- `docs/LOCAL_LLM_SETUP.md` — Free offline model setup, model choice by hardware, and measured timings
+- `docs/FUTURE_WORK.md` — What is set aside, and why
 - `docs/PROJECT_REPORT.md` — This full status report
 
 ---
@@ -65,17 +67,17 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
 
 | Verification Check | Command / Target | Outcome | Scope & Notes |
 | :--- | :--- | :--- | :--- |
-| **Backend Automated Test Suite** | `.\.venv\Scripts\pytest.exe -v` | **46 passed in 35.84s** (recorded `2026-12-10`, exit code `0`, 0 warnings) | Covers all 9 test files in `tests/`: `test_agent_workflow.py`, `test_tool_selection.py`, `test_nlp_tool.py` (10 negation cases, temporal statuses, ClinicalBERT), `test_vital_signs.py` (units, RCP NEWS2 Scale 1/2, pediatric/pregnancy, trends, FHIR/HL7v2), `test_image_tool.py` (PNG/JPEG/DICOM/CT/MRI/DenseNet-121/PACS/upload), `test_rag.py`, `test_risk_assessment.py`, `test_safety.py`, and `test_real_models_integration.py` (4 real-model modes with `samrawal/bert-base-uncased_clinical-ner` and `densenet121-res224-all`). |
+| **Backend Automated Test Suite** | `.\.venv\Scripts\pytest.exe -v` | **64 passed, 2 skipped in 6.81s** (recorded `2026-12-13`, exit code `0`) | Covers the test files in `tests/`: `test_agent_workflow.py`, `test_tool_selection.py`, `test_nlp_tool.py` (10 negation cases, temporal statuses, ClinicalBERT), `test_vital_signs.py` (units, RCP NEWS2 Scale 1/2, pediatric/pregnancy, trends, FHIR/HL7v2), `test_image_tool.py` (PNG/JPEG/DICOM/CT/MRI/DenseNet-121/PACS/upload), `test_rag.py`, `test_risk_assessment.py`, `test_safety.py`, `test_llm_ollama.py` (native Ollama call, retry, rule-based fallback), `test_phase3_evaluation.py`, and `test_real_models_integration.py` (4 real-model modes with `samrawal/bert-base-uncased_clinical-ner` and `densenet121-res224-all`). |
 | **Frontend Type-Check & Build** | `cd frontend; npm run build` (`tsc -b && vite build`) | **Passed** (exit code `0`, built in `1.90s`) | `1593` modules transformed cleanly into `dist/`. |
 | **Live Browser End-to-End Check** | `http://localhost:5173/` (proxying `/api` and `/health` to `http://127.0.0.1:8000`) | **Passed** (HTTP 200, 0 console/page errors; host-verified origin) | Ran Scenario `P001` (`ENC-3F4FEABDA8`). Confirmed `urgent_human_assessment_required`, `ALT-71F3A4C6F3` (`RED_FLAG_HYPOXEMIA`), 7 `success` tool traces (`TOOL_06`, `TOOL_01`, `TOOL_08`, `TOOL_02`, `TOOL_04`, `TOOL_05` with `risk_score: 0.8237`, `TOOL_07` `RPT-CAD57307D9`), and `pending_human_review` gate. |
 
 ### Phase 2 — Real Model Execution and Verification
 - **ClinicalBERT (`samrawal/bert-base-uncased_clinical-ner`):** Downloaded and executed on **CPU**. Maps `problem`, `treatment`, and `test` outputs into Agentix clinical findings, medications/treatments, and a dedicated `tests` field without overwriting deterministic negation or temporal status. **Limitation:** English-only checkpoint; French clinical text uses deterministic extraction.
 - **DenseNet-121 (`torchxrayvision` `densenet121-res224-all`):** Downloaded and executed on **CPU** against a synthetic phantom chest X-ray, returning raw uncalibrated scores across 18 supported pathologies. **Limitations:** Scores are uncalibrated (not clinical probabilities), synthetic phantom inference does not establish diagnostic accuracy, `Grad-CAM` is `False`, and CT/MRI/nnU-Net models report `inference_status="unavailable"`.
-- **Four Integration Configurations Verified (`test_real_models_integration.py`):** (1) Models disabled (lightweight fallback), (2) ClinicalBERT enabled, (3) DenseNet-121 enabled, and (4) Both models enabled — all passing within the **46-test** suite run on `2026-12-10` (`.\.venv\Scripts\pytest.exe -v`).
+- **Four Integration Configurations Verified (`test_real_models_integration.py`):** (1) Models disabled (lightweight fallback), (2) ClinicalBERT enabled, (3) DenseNet-121 enabled, and (4) Both models enabled — all passing within the **64-test** suite run on `2026-12-13` (`.\.venv\Scripts\pytest.exe -v`).
 - **Evidence & Maturity Separation:**
   - **Implemented:** `TOOL_01`–`TOOL_08`, LangGraph HITL workflow, Blueprint UI, optional ClinicalBERT & DenseNet-121 pipelines.
-  - **Tested:** 46 automated pytest tests (9 test files), frontend `tsc -b && vite build`, and live browser Scenario `P001`.
+  - **Tested:** 64 automated pytest tests (2 skipped without optional model weights), frontend `tsc -b && vite build`, and live browser Scenario `P001`.
   - **Real-model inference demonstrated:** CPU inference for `samrawal/bert-base-uncased_clinical-ner` (English) and `densenet121-res224-all` (synthetic phantom X-ray).
   - **Dataset-based evaluation:** **Not yet performed** (no benchmark on MIMIC-IV-ED, CheXpert, or institutional ED cohorts).
   - **Clinical validation:** **Not yet performed** (requires prospective/retrospective clinical study, radiologist/clinician review, and regulatory assessment).
@@ -92,6 +94,12 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
 - **Evaluations NOT PERFORMED:**
   - **`TOOL_03` External Dataset Evaluation:** `NOT PERFORMED` (no external labelled chest X-ray dataset such as CheXpert or MIMIC-CXR is bundled).
   - **Clinical Validation:** `NOT PERFORMED` (requires IRB/ethics approval, prospective/retrospective clinical study, and regulatory review).
+
+### Phase 4 — Real Imaging Indicators and Free Local Model
+- **`TOOL_03` runtime (`evaluation/results/imaging_results.json`, CPU, `2026-12-13`):** model load `237.58 ms` with weights cached on disk; preprocess mean `41.42 ms`; inference mean `224.44 ms`, p50 `216.78 ms`, p95 `293.97 ms` over 20 runs; repeat maximum score delta `0.0`; reference-image score delta `4e-05`. The agent chose `TOOL_03` on its own in the full workflow, the tool returned `success`, and the report verification was `supported` with 13 claims checked. End to end `671.57 ms`. These are engineering indicators on public test images. They are **not** a measure of diagnostic accuracy, and scores stay raw and uncalibrated.
+- **Free local LLM (`docs/LOCAL_LLM_SETUP.md`):** the agent runs `qwen2.5:7b-instruct` (Q4, 4.7 GB) through Ollama. No API key is needed, and no patient text leaves the machine. The code calls the native `POST /api/chat` endpoint with `think: false`, `format: json` and `temperature: 0`. It retries once when the reply has no allowed action, then falls back to the rule-based planner.
+- **Safety guard for small models:** `orchestrator_node` forces `medical_nlp_extractor` when the clinical narrative is not yet structured, and `build_agent_options` does not offer `generate_report` in that case. In an early run the model skipped NLP, which hid a chest-pain red flag. The guard closes that gap.
+- **Measured on the test PC (i5-12400F, 32 GB DDR4-3200, GTX 1650 Super 4 GB):** one model decision takes `10–18 s`; the chest-pain case takes `39–51 s` (3 decisions); the fever case takes `23 s` (2 decisions). The rule-based fallback stays available, so a slow model does not block triage.
 
 ---
 
@@ -119,6 +127,6 @@ To move from this **prototype MVP** to live Emergency Department operation, the 
 ---
 
 ## 5. Immediate Next-Step Recommendations
-1. **Connect a real LLM key in `.env`** (`AGENTIX_OPENAI_API_KEY` or `AGENTIX_GEMINI_API_KEY`) to benchmark live LLM tool-calling vs. the deterministic fallback planner.
+1. **Benchmark the local model against the rule-based planner.** A free `qwen2.5:7b-instruct` model runs already through Ollama (see [LOCAL_LLM_SETUP.md](LOCAL_LLM_SETUP.md)). Compare its tool choices and latency with the deterministic fallback on the same scripted cases.
 2. **Implement Durable Persistence & Auth First:** Swap `MemorySaver` for PostgreSQL checkpointing and add JWT auth middleware before any clinical pilot.
 3. **Expand Evaluation Benchmarks:** Add a multi-case synthetic/de-identified benchmark script in `tests/` to measure tool selection accuracy, red-flag sensitivity, false-negative rate, and p95 latency across diverse ED presentations.

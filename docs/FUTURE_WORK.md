@@ -8,9 +8,13 @@ This project keeps one agent that observes, decides, asks and checks. The items 
 | Item | Where the code sits | State |
 | :--- | :--- | :--- |
 | PACS / DICOMweb (QIDO-RS, WADO-RS, STOW-RS) | `backend/app/services/pacs_service.py` | Prototype module only. No route, no configuration, no live server test. |
+| CT and MRI diagnostic models | `backend/app/tools/medical_image_tool.py`, `backend/app/services/medical_imaging_service.py` | CT/MRI images are preprocessed, but the models report `inference_status="unavailable"` until trained weights are supplied. Only the chest X-ray model runs. |
 | HL7 FHIR R4 and HL7v2 ORU device ingestion | `backend/app/services/device_integration_service.py` | Parsers only. The `/api/triage/device-ingest` route is removed. No hospital system was connected. |
-| CT/MRI handling and the optional DenseNet-121 model | `backend/app/tools/medical_image_tool.py`, `backend/app/services/medical_imaging_service.py` | Kept as reference code. Imaging is not a tool the agent can choose. The `/api/triage/upload-image` route is removed. |
 | External ML risk model and its training script | `backend/app/services/risk_model_service.py`, `scripts/train_risk_model.py` | Not loaded. TOOL_05 returns rules and NEWS2/qSOFA only (`model_status="clinical_rules_and_news2_only"`). |
+
+> **Note:** chest X-ray support (`TOOL_03`) is no longer on this list. It runs with real
+> `torchxrayvision` `densenet121-res224-all` weights, and the agent can choose it when an image
+> is attached. See [`TOOLS_REFERENCE.md`](TOOLS_REFERENCE.md#tool_03--medical-image-analyzer-optional).
 
 ## Why they are set aside
 
