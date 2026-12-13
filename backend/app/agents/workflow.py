@@ -333,6 +333,27 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
             "mode": "guard",
         }
 
+    # A valid attached image is analysed before the workflow asks for missing
+    # vitals or writes the report. Safety has already run, so an urgent
+    # escalation still defers imaging. Missing vital signs never block it.
+    if (
+        state.get("image_references")
+        and state.get("image_analysis") is None
+        and settings.enable_optional_imaging_tool
+        and not state.get("escalation_triggered", False)
+    ):
+        step = {
+            "action": "run_tool",
+            "tool": "medical_image_analyzer",
+            "query": None,
+            "question": None,
+            "rationale": (
+                "Image attached and not yet analysed; run TOOL_03 before asking "
+                "for missing measurements or generating the report."
+            ),
+            "mode": "guard",
+        }
+
     action = step["action"]
     if action == "run_tool":
         next_action = step.get("tool") or "report"
@@ -634,13 +655,22 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
 
 async def image_node(state: TriageState) -> dict[str, Any]:
     """Execute TOOL_03 Medical Image Analyzer on the attached images."""
+    import hashlib
+
     started = _utc_now()
     refs = list(state.get("image_references") or [])[: settings.max_images_per_encounter]
     results: list[dict[str, Any]] = []
     findings: list[str] = []
     limitations: list[str] = []
     model_summaries: list[dict[str, Any]] = []
+    raw_predictions: list[list[dict[str, Any]]] = []
+    preprocessing_summaries: list[dict[str, Any]] = []
+    image_details: list[dict[str, Any]] = []
     errors: list[str] = []
+    not_analyzed_reasons: list[str] = []
+
+    if not refs:
+        not_analyzed_reasons.append("No image references were attached to this encounter.")
 
     if refs:
         emit_progress(
@@ -650,13 +680,32 @@ async def image_node(state: TriageState) -> dict[str, Any]:
         )
 
     for ref in refs:
-        resolved = _resolve_image_path(str(ref.get("image_path") or ""))
+        image_path_raw = str(ref.get("image_path") or "")
+        filename = Path(image_path_raw).name
+        image_hash: str | None = None
+        resolved = _resolve_image_path(image_path_raw)
+        detail: dict[str, Any] = {
+            "filename": filename,
+            "image_hash": None,
+            "image_type": ref.get("image_type", "X-ray"),
+            "image_path": image_path_raw,
+        }
+        image_details.append(detail)
+
         if resolved is None:
-            errors.append(
-                f"TOOL_03 skipped image '{Path(str(ref.get('image_path') or '')).name}': "
-                "file not found in the upload folder."
-            )
+            reason = "Image file not found in the authorized upload folder."
+            errors.append(f"TOOL_03 skipped image '{filename}': {reason}")
+            not_analyzed_reasons.append(f"{filename}: {reason}")
             continue
+        try:
+            image_hash = hashlib.sha256(resolved.read_bytes()).hexdigest()
+            detail["image_hash"] = image_hash
+        except OSError as exc:
+            reason = f"Could not read image for hashing: {exc}"
+            errors.append(f"TOOL_03 skipped image '{filename}': {reason}")
+            not_analyzed_reasons.append(f"{filename}: {reason}")
+            continue
+
         try:
             out = await asyncio.to_thread(
                 run_medical_image_analyzer,
@@ -666,35 +715,69 @@ async def image_node(state: TriageState) -> dict[str, Any]:
                     clinical_context=ref.get("clinical_context"),
                 ),
             )
-            results.append(out.model_dump(mode="json"))
+            dumped = out.model_dump(mode="json")
+            results.append(dumped)
             findings.extend(out.candidate_findings)
             limitations.extend(out.limitations)
-            model_summaries.append(
-                {
-                    "image_type": out.image_type,
-                    "pipeline": out.selected_pipeline,
-                    "inference_status": out.model_status.inference_status,
-                    "model_identifier": out.model_status.model_identifier,
-                    "model_loaded": out.model_status.model_loaded,
-                    "device": out.model_status.device,
-                    "inference_duration_ms": out.model_status.inference_duration_ms,
-                    "load_duration_ms": out.model_status.load_duration_ms,
-                    "analysis_status": out.analysis_status,
-                }
-            )
+            raw_predictions.append(list(out.abnormality_predictions or []))
+            preprocessing_summaries.append(dict(out.preprocessing_summary or {}))
+            summary = {
+                "image_type": out.image_type,
+                "pipeline": out.selected_pipeline,
+                "model_name": "torchxrayvision DenseNet-121",
+                "model_version": out.model_status.model_identifier,
+                "inference_status": out.model_status.inference_status,
+                "model_identifier": out.model_status.model_identifier,
+                "model_loaded": out.model_status.model_loaded,
+                "device": out.model_status.device,
+                "inference_duration_ms": out.model_status.inference_duration_ms,
+                "load_duration_ms": out.model_status.load_duration_ms,
+                "analysis_status": out.analysis_status,
+                "patient_id": state.get("patient_id"),
+                "encounter_id": state.get("encounter_id"),
+                "filename": filename,
+                "image_hash": image_hash,
+            }
+            model_summaries.append(summary)
+            if out.analysis_status != "completed" or out.model_status.inference_status != "completed":
+                reason = (
+                    out.model_status.fallback_reason
+                    or "; ".join(out.limitations)
+                    or f"Analysis status: {out.analysis_status}"
+                )
+                errors.append(f"TOOL_03 image '{filename}' was not fully analysed: {reason}")
+                not_analyzed_reasons.append(f"{filename}: {reason}")
         except Exception as exc:
-            errors.append(f"TOOL_03 Medical Image Analyzer failed: {exc}")
+            reason = f"Medical Image Analyzer raised an exception: {exc}"
+            errors.append(f"TOOL_03 Medical Image Analyzer failed for '{filename}': {exc}")
+            not_analyzed_reasons.append(f"{filename}: {reason}")
 
     findings = list(dict.fromkeys(findings))
     limitations = list(dict.fromkeys(limitations))
     completed = _utc_now()
     ran = bool(results)
+    any_failed = any(
+        (r.get("analysis_status") != "completed") or (r.get("model_status", {}).get("inference_status") != "completed")
+        for r in results
+    )
     if refs:
         emit_progress(
             f"Image read finished. {len(findings)} candidate finding(s).",
-            status="info" if not errors else "failed",
+            status="info" if (not errors and not any_failed) else "failed",
             node="image_node",
         )
+
+    status = "success"
+    if not refs:
+        status = "skipped"
+    elif errors or any_failed:
+        status = "failed"
+    elif not ran:
+        status = "failed"
+
+    not_analyzed_reason = "; ".join(not_analyzed_reasons) if not_analyzed_reasons else None
+    if not_analyzed_reason:
+        limitations = list(dict.fromkeys(limitations + [f"Not analysed: {not_analyzed_reason}"]))
 
     updates: dict[str, Any] = {
         "image_analysis": {
@@ -702,22 +785,39 @@ async def image_node(state: TriageState) -> dict[str, Any]:
             "candidate_findings": findings,
             "limitations": limitations,
             "model_status": model_summaries,
+            "image_details": image_details,
+            "raw_predictions": raw_predictions,
+            "preprocessing": preprocessing_summaries,
+            "not_analyzed_reason": not_analyzed_reason,
         },
         "tool_trace": [
             ToolExecutionRecord(
                 tool_id="TOOL_03",
                 tool_name="Medical Image Analyzer",
-                status="success" if ran else "failed",
+                status=status,
                 started_at=started,
                 completed_at=completed,
                 input_summary={
+                    "patient_id": state.get("patient_id"),
+                    "encounter_id": state.get("encounter_id"),
                     "image_count": len(refs),
                     "image_types": [r.get("image_type") for r in refs],
+                    "images": image_details,
+                    "image_filenames": [d.get("filename") for d in image_details],
+                    "image_hashes": [d.get("image_hash") for d in image_details],
                 },
                 output_summary={
+                    "patient_id": state.get("patient_id"),
+                    "encounter_id": state.get("encounter_id"),
                     "candidate_findings": findings,
+                    "raw_predictions": raw_predictions,
                     "model_status": model_summaries,
+                    "preprocessing": preprocessing_summaries,
+                    "inference_duration_ms": [
+                        s.get("inference_duration_ms") for s in model_summaries
+                    ],
                     "limitations": limitations,
+                    "not_analyzed_reason": not_analyzed_reason,
                 },
                 error_message="; ".join(errors) if errors else None,
             )
