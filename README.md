@@ -204,6 +204,27 @@ npm run dev
 
 Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `127.0.0.1:8000`.
 
+### Free local model (no API key)
+
+The agent also runs with a local model through Ollama. No patient text leaves the machine.
+
+```powershell
+ollama pull qwen2.5:7b-instruct
+```
+
+Put these lines in `.env`:
+
+```
+AGENTIX_LLM_PROVIDER=ollama
+AGENTIX_LLM_MODEL=qwen2.5:7b-instruct
+AGENTIX_OLLAMA_BASE_URL=http://localhost:11434/v1
+```
+
+The decision trace shows `mode=ollama` on each step. If the model returns no allowed
+action, the code asks once more, then falls back to the rule-based planner.
+A workflow guard blocks the report until the clinical narrative is structured, so a
+model cannot skip the red-flag rules. See [Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
+
 ### Demo path (the best one)
 
 1. **Patient Intake** → **Load Scenario P001** → **Run Triage Assessment**.
@@ -218,7 +239,7 @@ Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `1
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-57 tests pass. 2 real-model tests skip when the optional `transformers`/`torch` weights are absent.
+64 tests pass. 2 real-model tests skip when the optional `transformers`/`torch` weights are absent.
 
 ---
 
@@ -229,12 +250,13 @@ Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `1
   observations and the same options.
 - The evaluation uses 7 scripted cases. It shows agent behaviour, not clinical accuracy.
 - Missing data stays missing. The agent asks; it never fills a value itself.
-- Imaging, PACS, device feeds and an external ML risk model are future work.
+- Chest X-ray support (`TOOL_03`) runs real `torchxrayvision` weights on the CPU. Scores are raw and uncalibrated. PACS, device feeds, CT/MRI models and an external ML risk model are future work.
 
 ## Full guides
 
 - [Full Project Report](docs/PROJECT_REPORT.md)
 - [Business Intelligence & User Guide](docs/USER_AND_BUSINESS_GUIDE.md)
 - [Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)
+- [Local LLM Setup](docs/LOCAL_LLM_SETUP.md)
 - [Production Roadmap](docs/PRODUCTION_ROADMAP.md)
 - [Future Work — set aside from the core](docs/FUTURE_WORK.md)

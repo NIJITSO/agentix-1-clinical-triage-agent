@@ -1,10 +1,15 @@
 """Pytest configuration ensuring backend app imports and isolated test DB."""
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
 import pytest
+
+# Tests must not call a live local model. Force the deterministic planner before
+# app.config reads the .env file.
+os.environ["AGENTIX_LLM_PROVIDER"] = "deterministic"
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 BACKEND_DIR = ROOT_DIR / "backend"

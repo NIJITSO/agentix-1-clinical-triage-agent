@@ -3,6 +3,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.agents import workflow as workflow_module
 from app.agents.triage_agent import EmergencyTriageAgent
 from app.config import settings
 from app.main import app
@@ -37,6 +38,41 @@ async def _answer_all_questions(agent: EmergencyTriageAgent, result: dict, max_r
         )
         rounds += 1
     return result
+
+
+@pytest.mark.asyncio
+async def test_report_is_blocked_until_narrative_is_structured(monkeypatch):
+    """A model that jumps to the report must not hide a red flag in the narrative."""
+
+    async def always_report(**kwargs):
+        return {
+            "action": "generate_report",
+            "tool": None,
+            "query": None,
+            "question": None,
+            "rationale": "Scripted: skip straight to the report.",
+            "mode": "test",
+        }
+
+    monkeypatch.setattr(workflow_module.llm_service, "decide_next_step", always_report)
+
+    agent = EmergencyTriageAgent()
+    intake = PatientIntakeRequest(
+        patient_id="P-GUARD",
+        age=57,
+        sex="M",
+        patient_description="Sudden chest tightness since 40 minutes, feels sweaty.",
+    )
+
+    result = await agent.start_triage(intake)
+
+    assert "TOOL_01" in [t["tool_id"] for t in result["tool_trace"]]
+    assert any(
+        d["chose"] == "run_tool: medical_nlp_extractor" and d["mode"] == "guard"
+        for d in result["decision_trace"]
+    )
+    assert result["escalation_triggered"] is True
+    assert result["safety_status"] == "urgent_human_assessment_required"
 
 
 @pytest.mark.asyncio

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     openai_base_url: str | None = None
     gemini_api_key: str | None = None
     ollama_base_url: str = "http://localhost:11434/v1"
+    # Local models on a CPU or a small GPU need more time than hosted APIs
+    llm_timeout_seconds: float = 120.0
 
     # Knowledge base paths
     knowledge_base_dir: Path = PROJECT_ROOT / "knowledge_base"

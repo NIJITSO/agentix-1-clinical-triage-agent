@@ -55,7 +55,15 @@ class LLMReasoningService:
         Falls back to the deterministic rule-based agent when no LLM is configured
         or when the LLM call fails or returns an action outside the allowed set.
         """
-        if self.provider in ("openai", "ollama"):
+        if self.provider == "ollama":
+            try:
+                return await self._call_ollama_decision(
+                    system_prompt=system_prompt, observations=observations, options=options
+                )
+            except Exception as exc:
+                logger.warning("Ollama LLM call failed, using rule-based agent: %s", exc)
+
+        if self.provider == "openai":
             try:
                 return await self._call_openai_decision(
                     system_prompt=system_prompt, observations=observations, options=options
@@ -115,17 +123,25 @@ class LLMReasoningService:
         verified_context: dict[str, Any],
     ) -> str:
         """Synthesize an explainable clinical summary strictly from verified tool outputs."""
-        if self.provider == "openai":
+        prompt = (
+            "Summarize ONLY the verified clinical observations, warning signs, "
+            "missing information, and protocol references below in 2-3 concise sentences. "
+            "Do NOT invent any data, diagnosis, or treatment.\n\n"
+            f"{json.dumps(verified_context, default=str)}"
+        )
+        if self.provider in ("openai", "ollama"):
             try:
+                if self.provider == "ollama":
+                    content = await self._ollama_chat(
+                        system_prompt="You are a bounded clinical triage summarization assistant.",
+                        user_prompt=prompt, json_mode=False
+                    )
+                    if content.strip():
+                        return content.strip()
+                    return self.deterministic_explanation(verified_context)
                 api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY")
                 base_url = (settings.openai_base_url or "https://api.openai.com/v1").rstrip("/")
-                prompt = (
-                    "Summarize ONLY the verified clinical observations, warning signs, "
-                    "missing information, and protocol references below in 2-3 concise sentences. "
-                    "Do NOT invent any data, diagnosis, or treatment.\n\n"
-                    f"{json.dumps(verified_context, default=str)}"
-                )
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
                     resp = await client.post(
                         f"{base_url}/chat/completions",
                         headers={"Authorization": f"Bearer {api_key}"},
@@ -172,6 +188,41 @@ class LLMReasoningService:
         parts.append("All findings are advisory and pending qualified healthcare professional validation.")
         return " ".join(parts)
 
+    def _ollama_api_base(self) -> str:
+        base = settings.ollama_base_url.rstrip("/")
+        return base[:-3] if base.endswith("/v1") else base
+
+    async def _ollama_chat(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        json_mode: bool = True,
+    ) -> str:
+        """Call the local Ollama server with thinking turned off.
+
+        Without `think: false` a hybrid reasoning model spends its whole answer
+        budget on hidden reasoning and never returns the JSON we asked for.
+        """
+        payload: dict[str, Any] = {
+            "model": settings.llm_model,
+            "stream": False,
+            "think": False,
+            "keep_alive": "30m",
+            "options": {"temperature": 0.0, "num_ctx": 8192, "num_predict": 300},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if json_mode:
+            payload["format"] = "json"
+        async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
+            resp = await client.post(f"{self._ollama_api_base()}/api/chat", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        return ((data.get("message") or {}).get("content") or "")
+
     async def extract_clinical_entities(
         self,
         *,
@@ -199,16 +250,19 @@ class LLMReasoningService:
         )
 
         try:
-            if self.provider in ("openai", "ollama"):
-                api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY") or ("ollama" if self.provider == "ollama" else None)
+            if self.provider == "ollama":
+                raw = await self._ollama_chat(
+                    system_prompt=schema_instruction,
+                    user_prompt=combined,
+                )
+                return json.loads(re.sub(r"```json|```", "", raw).strip())
+
+            if self.provider == "openai":
+                api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY")
                 if not api_key:
                     return None
-                base_url = (
-                    settings.ollama_base_url
-                    if self.provider == "ollama"
-                    else (settings.openai_base_url or "https://api.openai.com/v1")
-                ).rstrip("/")
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                base_url = (settings.openai_base_url or "https://api.openai.com/v1").rstrip("/")
+                async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
                     resp = await client.post(
                         f"{base_url}/chat/completions",
                         headers={"Authorization": f"Bearer {api_key}"},
@@ -259,6 +313,34 @@ class LLMReasoningService:
             '"question_id": "...", "rationale": "..."}'
         )
 
+    async def _call_ollama_decision(
+        self,
+        *,
+        system_prompt: str,
+        observations: dict[str, Any],
+        options: dict[str, Any],
+    ) -> dict[str, Any]:
+        user_prompt = self._decision_payload(observations, options)
+        content = await self._ollama_chat(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+        raw = json.loads(re.sub(r"```json|```", "", content).strip())
+        if not str(raw.get("action") or "").strip():
+            # Small local models sometimes answer with the observations instead
+            # of a decision. Ask again once, with the mistake shown.
+            content = await self._ollama_chat(
+                system_prompt=system_prompt,
+                user_prompt=(
+                    f"{user_prompt}\n\nYour last reply did not contain an allowed action. "
+                    "Answer again. Copy nothing from the observations. "
+                    'Reply only: {"action": "<allowed action>", "tool": "<allowed tool or null>", '
+                    '"query": null, "question_id": null, "rationale": "<one sentence>"}'
+                ),
+            )
+            raw = json.loads(re.sub(r"```json|```", "", content).strip())
+        return self._normalize_step(raw, options=options, mode="ollama")
+
     async def _call_openai_decision(
         self,
         *,
@@ -273,7 +355,7 @@ class LLMReasoningService:
             else (settings.openai_base_url or "https://api.openai.com/v1")
         ).rstrip("/")
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
             resp = await client.post(
                 f"{base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},

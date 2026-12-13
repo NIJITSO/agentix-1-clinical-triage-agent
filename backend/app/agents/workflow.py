@@ -301,6 +301,31 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
             options=options,
         )
 
+    # A report must never come before the narrative is structured. The red-flag
+    # rules read the extracted symptoms, so a skipped NLP step can hide an alert.
+    has_narrative = bool(
+        (state.get("raw_patient_description") or "").strip()
+        or (state.get("raw_clinical_notes") or "").strip()
+        or (state.get("raw_medical_history") or "").strip()
+    )
+    if (
+        step["action"] == "generate_report"
+        and has_narrative
+        and state.get("extracted_nlp") is None
+        and "medical_nlp_extractor" in (options.get("tools") or [])
+    ):
+        step = {
+            "action": "run_tool",
+            "tool": "medical_nlp_extractor",
+            "query": None,
+            "question": None,
+            "rationale": (
+                "Report blocked by the workflow guard: the clinical narrative has not been "
+                "structured yet, and the red-flag rules need the extracted symptoms."
+            ),
+            "mode": "guard",
+        }
+
     action = step["action"]
     if action == "run_tool":
         next_action = step.get("tool") or "report"

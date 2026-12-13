@@ -227,7 +227,16 @@ def build_agent_options(state: dict[str, Any], observations: dict[str, Any]) -> 
         actions.append("repeat_search")
     if questions:
         actions.append("ask_question")
-    actions.append("generate_report")
+    # The narrative holds the symptoms that drive the red-flag rules. Do not
+    # offer a report before the narrative has been structured.
+    narrative_present = bool(
+        (state.get("raw_patient_description") or "").strip()
+        or (state.get("raw_clinical_notes") or "").strip()
+        or (state.get("raw_medical_history") or "").strip()
+    )
+    narrative_pending = narrative_present and state.get("extracted_nlp") is None
+    if not narrative_pending:
+        actions.append("generate_report")
 
     return {
         "actions": actions,
