@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { apiClient } from '../api/client';
 import { AlertPanel } from '../components/AlertPanel';
 import { ReportViewer } from '../components/ReportViewer';
+import { RunProgressPanel } from '../components/RunProgressPanel';
 import { EmptyState, ErrorBanner } from '../components/ui/FeedbackStates';
+import { useLiveRun } from '../hooks/useLiveRun';
 import type { HumanValidationPayload, TriageEncounterResult } from '../types';
 
 interface ClinicalReportProps {
@@ -16,8 +18,7 @@ export const ClinicalReport: React.FC<ClinicalReportProps> = ({
   onUpdated,
   onGoToIntake,
 }) => {
-  const [validating, setValidating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const live = useLiveRun<TriageEncounterResult>();
 
   if (!encounter || !encounter.triage_report) {
     return (
@@ -42,16 +43,10 @@ export const ClinicalReport: React.FC<ClinicalReportProps> = ({
   }
 
   const handleValidate = async (payload: HumanValidationPayload) => {
-    setValidating(true);
-    setError(null);
-    try {
-      const updated = await apiClient.validateEncounter(encounter.encounter_id, payload);
-      onUpdated(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Validation request failed');
-    } finally {
-      setValidating(false);
-    }
+    const updated = await live.run((onEvent) =>
+      apiClient.validateEncounterStream(encounter.encounter_id, payload, onEvent),
+    );
+    if (updated) onUpdated(updated);
   };
 
   return (
@@ -65,7 +60,7 @@ export const ClinicalReport: React.FC<ClinicalReportProps> = ({
         </div>
       </div>
 
-      {error && <ErrorBanner title="Validation Submission Failed" message={error} />}
+      {live.error && <ErrorBanner title="Validation Submission Failed" message={live.error} />}
 
       <AlertPanel
         safetyStatus={encounter.safety_status}
@@ -73,10 +68,17 @@ export const ClinicalReport: React.FC<ClinicalReportProps> = ({
         errors={encounter.errors}
       />
 
+      <RunProgressPanel
+        running={live.running}
+        events={live.events}
+        startedAt={live.startedAt}
+        error={live.error}
+      />
+
       <ReportViewer
         report={encounter.triage_report}
         onValidate={handleValidate}
-        validating={validating}
+        validating={live.running}
       />
     </div>
   );

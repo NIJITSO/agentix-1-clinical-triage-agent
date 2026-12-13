@@ -7,19 +7,38 @@ from typing import Literal, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.triage_agent import triage_agent
+from app.agents.triage_agent import PendingFollowUpError, triage_agent
 from app.config import settings
 from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import FollowUpAnswer, HumanValidationAction
+from app.safety.audit import verify_clinical_role
 from app.tools.escalation_tool import ACTIVE_ALERTS
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
 
 ALLOWED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".dcm", ".dicom"}
+
+
+def _ndjson_stream(events) -> StreamingResponse:
+    """Stream workflow progress as newline-delimited JSON. One line is one event."""
+
+    async def body():
+        try:
+            async for event in events:
+                yield json.dumps(event, default=str) + "\n"
+        except Exception as exc:  # the response headers are already sent
+            yield json.dumps({"type": "error", "message": str(exc)}, default=str) + "\n"
+
+    return StreamingResponse(
+        body(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/run")
@@ -29,6 +48,15 @@ async def run_triage_workflow(
 ) -> dict:
     """Run the agent until a follow-up question or the human-validation checkpoint."""
     return await triage_agent.start_triage(intake, mode=mode)
+
+
+@router.post("/run/stream")
+async def run_triage_workflow_stream(
+    intake: PatientIntakeRequest,
+    mode: Optional[Literal["agent", "baseline"]] = None,
+) -> StreamingResponse:
+    """Same run, but stream one progress line per workflow step while it works."""
+    return _ndjson_stream(triage_agent.start_triage_stream(intake, mode=mode))
 
 
 @router.post("/upload-image")
@@ -90,6 +118,26 @@ async def answer_follow_up_question(encounter_id: str, answer: FollowUpAnswer) -
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.post("/encounters/{encounter_id}/answer/stream")
+async def answer_follow_up_question_stream(
+    encounter_id: str,
+    answer: FollowUpAnswer,
+) -> StreamingResponse:
+    """Answer the open follow-up question and stream the reassessment steps."""
+    state = await triage_agent.get_encounter_state(encounter_id)
+    if state is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Encounter '{encounter_id}' not found in active agent checkpoints.",
+        )
+    if not state.get("pending_question"):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Encounter '{encounter_id}' has no open follow-up question.",
+        )
+    return _ndjson_stream(triage_agent.answer_follow_up_stream(encounter_id, answer))
+
+
 @router.post("/encounters/{encounter_id}/validate")
 async def validate_triage_encounter(
     encounter_id: str,
@@ -100,8 +148,39 @@ async def validate_triage_encounter(
         return await triage_agent.submit_human_validation(encounter_id, decision)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except PendingFollowUpError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/encounters/{encounter_id}/validate/stream")
+async def validate_triage_encounter_stream(
+    encounter_id: str,
+    decision: HumanValidationAction,
+) -> StreamingResponse:
+    """Record the clinician decision and stream the final workflow steps."""
+    if not verify_clinical_role(decision.reviewer_role):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Role '{decision.reviewer_role}' is not authorized to validate "
+                "clinical triage reports."
+            ),
+        )
+    state = await triage_agent.get_encounter_state(encounter_id)
+    if state is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Encounter '{encounter_id}' not found in active agent checkpoints.",
+        )
+    try:
+        triage_agent._reject_open_follow_up(encounter_id, state)
+    except PendingFollowUpError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _ndjson_stream(
+        triage_agent.submit_human_validation_stream(encounter_id, decision)
+    )
 
 
 @router.get("/encounters")

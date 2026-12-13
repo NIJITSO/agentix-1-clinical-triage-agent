@@ -348,7 +348,7 @@ export const PatientForm: React.FC<PatientFormProps> = ({
           The agent may ask for a missing measurement, then pauses at the mandatory clinician validation checkpoint.
         </span>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
-          <Play size={14} /> {submitting ? 'Executing Triage Workflow...' : 'Run Triage Assessment'}
+          <Play size={14} /> {submitting ? 'Agent is working... (live steps below)' : 'Run Triage Assessment'}
         </button>
       </div>
     </form>

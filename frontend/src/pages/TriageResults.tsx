@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ArrowRight, BookOpen, ShieldAlert } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { AgentDecisionTrace } from '../components/AgentDecisionTrace';
 import { AgentExecutionTrace } from '../components/AgentExecutionTrace';
 import { AlertPanel } from '../components/AlertPanel';
 import { FollowUpQuestionCard } from '../components/FollowUpQuestionCard';
+import { RunProgressPanel } from '../components/RunProgressPanel';
 import { EmptyState } from '../components/ui/FeedbackStates';
+import { useLiveRun } from '../hooks/useLiveRun';
 import { SafetyStatusBadge, ValidationStatusBadge } from '../components/ui/StatusBadge';
 import type { FollowUpAnswerPayload, TriageEncounterResult } from '../types';
 
@@ -22,8 +24,7 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
   onGoToIntake,
   onUpdated,
 }) => {
-  const [answering, setAnswering] = useState(false);
-  const [answerError, setAnswerError] = useState<string | null>(null);
+  const live = useLiveRun<TriageEncounterResult>();
 
   if (!encounter) {
     return (
@@ -48,19 +49,14 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
   }
 
   const handleAnswer = async (payload: FollowUpAnswerPayload) => {
-    setAnswering(true);
-    setAnswerError(null);
-    try {
-      const updated = await apiClient.answerFollowUp(encounter.encounter_id, {
-        ...payload,
-        answered_by: 'triage_nurse',
-      });
-      onUpdated(updated);
-    } catch (err) {
-      setAnswerError(err instanceof Error ? err.message : 'Failed to submit the answer');
-    } finally {
-      setAnswering(false);
-    }
+    const updated = await live.run((onEvent) =>
+      apiClient.answerFollowUpStream(
+        encounter.encounter_id,
+        { ...payload, answered_by: 'triage_nurse' },
+        onEvent,
+      ),
+    );
+    if (updated) onUpdated(updated);
   };
 
   const report = encounter.triage_report;
@@ -141,12 +137,19 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
       {encounter.pending_question && (
         <FollowUpQuestionCard
           question={encounter.pending_question}
-          submitting={answering}
-          error={answerError}
+          submitting={live.running}
+          error={live.error}
           onSubmit={(vitalSigns) => void handleAnswer({ vital_signs: vitalSigns })}
           onSkip={() => void handleAnswer({ skip: true })}
         />
       )}
+
+      <RunProgressPanel
+        running={live.running}
+        events={live.events}
+        startedAt={live.startedAt}
+        error={live.error}
+      />
 
       {/* 4. Visible decision trace, verification result */}
       <AgentDecisionTrace

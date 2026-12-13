@@ -1,5 +1,7 @@
 """High-level EmergencyTriageAgent service wrapping the compiled LangGraph workflow."""
 
+import asyncio
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from uuid import uuid4
@@ -8,6 +10,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.agents.agent_state import TriageState
+from app.agents.progress import bind_progress_sink, unbind_progress_sink
 from app.agents.workflow import build_triage_graph
 from app.config import settings
 from app.database.connection import AsyncSessionLocal
@@ -15,6 +18,10 @@ from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import FollowUpAnswer, HumanValidationAction, SafetyStatus, ValidationStatus
 from app.safety.audit import verify_clinical_role
+
+
+class PendingFollowUpError(RuntimeError):
+    """Raised when a clinician decision arrives while a follow-up question is open."""
 
 
 class EmergencyTriageAgent:
@@ -103,6 +110,83 @@ class EmergencyTriageAgent:
         await self._persist_snapshot(intake, encounter_id, result_state)
         return self._format_response(encounter_id, result_state)
 
+    async def _stream_run(
+        self,
+        encounter_id: str,
+        graph_input: Any,
+        intake: PatientIntakeRequest | None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Run the workflow and yield live progress events, then the final result."""
+        queue: asyncio.Queue = asyncio.Queue()
+        token = bind_progress_sink(queue)
+        config = {"configurable": {"thread_id": encounter_id}}
+
+        async def runner() -> dict[str, Any]:
+            try:
+                return await self._graph.ainvoke(graph_input, config=config)
+            finally:
+                queue.put_nowait(None)
+
+        task = asyncio.create_task(runner())
+        try:
+            yield {
+                "type": "stage",
+                "status": "running",
+                "node": "start",
+                "message": f"Workflow started for encounter {encounter_id}.",
+            }
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item
+            result_state = await task
+            await self._persist_snapshot(intake, encounter_id, result_state)
+            yield {
+                "type": "result",
+                "message": "The agent stopped at the next human checkpoint.",
+                "result": self._format_response(encounter_id, result_state),
+            }
+        finally:
+            unbind_progress_sink(token)
+
+    async def start_triage_stream(
+        self,
+        intake: PatientIntakeRequest,
+        mode: Optional[Literal["agent", "baseline"]] = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Same as start_triage, but stream every step while the agent works."""
+        encounter_id = intake.encounter_id or f"ENC-{uuid4().hex[:10].upper()}"
+        run_mode: Literal["agent", "baseline"] = mode or self._mode
+        initial_state = self._build_initial_state(intake, encounter_id, run_mode)
+        async for event in self._stream_run(encounter_id, initial_state, intake):
+            yield event
+
+    async def answer_follow_up_stream(
+        self,
+        encounter_id: str,
+        answer: FollowUpAnswer,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Resume after a follow-up answer and stream the reassessment."""
+        async for event in self._stream_run(
+            encounter_id, Command(resume=answer.model_dump(mode="json")), None
+        ):
+            yield event
+
+    async def submit_human_validation_stream(
+        self,
+        encounter_id: str,
+        decision: HumanValidationAction,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Resume after a clinician decision and stream the remaining steps."""
+        snapshot = await self._graph.aget_state({"configurable": {"thread_id": encounter_id}})
+        if snapshot and snapshot.values:
+            self._reject_open_follow_up(encounter_id, snapshot.values)
+        async for event in self._stream_run(
+            encounter_id, Command(resume=decision.model_dump(mode="json")), None
+        ):
+            yield event
+
     async def answer_follow_up(self, encounter_id: str, answer: FollowUpAnswer) -> dict[str, Any]:
         """Resume a paused encounter with the clinician's answer to a follow-up question."""
         config = {"configurable": {"thread_id": encounter_id}}
@@ -134,6 +218,7 @@ class EmergencyTriageAgent:
         snapshot = await self._graph.aget_state(config)
         if not snapshot or not snapshot.values:
             raise KeyError(f"Encounter '{encounter_id}' not found in active agent checkpoints.")
+        self._reject_open_follow_up(encounter_id, snapshot.values)
 
         result_state = await self._graph.ainvoke(
             Command(resume=decision.model_dump(mode="json")),
@@ -141,6 +226,22 @@ class EmergencyTriageAgent:
         )
         await self._persist_snapshot(None, encounter_id, result_state)
         return self._format_response(encounter_id, result_state)
+
+    @staticmethod
+    def _reject_open_follow_up(encounter_id: str, state: dict[str, Any]) -> None:
+        """Stop a validation decision when a follow-up question is still open.
+
+        The workflow is paused on that question. A resume with a validation decision
+        would answer the question with it, so the clinician's decision is lost.
+        """
+        pending = state.get("pending_question")
+        if pending:
+            question_id = pending.get("id") if isinstance(pending, dict) else None
+            detail = f" (question '{question_id}')" if question_id else ""
+            raise PendingFollowUpError(
+                f"Encounter '{encounter_id}' has an open follow-up question{detail}. "
+                "Answer it before you submit a validation decision."
+            )
 
     async def get_encounter_state(self, encounter_id: str) -> dict[str, Any] | None:
         config = {"configurable": {"thread_id": encounter_id}}

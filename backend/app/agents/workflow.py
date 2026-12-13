@@ -28,6 +28,7 @@ from app.agents.agent_observations import (
 )
 from app.agents.agent_prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from app.agents.agent_state import TriageState
+from app.agents.progress import emit_progress, wrap_node
 from app.config import settings
 from app.models.triage import SafetyStatus, ToolExecutionRecord, ValidationStatus
 from app.safety.audit import audit_sink
@@ -295,6 +296,12 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
     if state.get("agent_mode") == "baseline":
         step = _baseline_step(options)
     else:
+        emit_progress(
+            "Ask the local language model to choose the next step. This can take a few seconds.",
+            status="running",
+            node="orchestrator_node",
+            event_type="thinking",
+        )
         step = await llm_service.decide_next_step(
             system_prompt=ORCHESTRATOR_SYSTEM_PROMPT,
             observations=observations,
@@ -421,6 +428,11 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
         merged_symptoms = list(dict.fromkeys((state.get("reported_symptoms") or []) + out.symptoms))
         out_dict = out.model_dump()
         out_dict["symptoms"] = merged_symptoms
+        emit_progress(
+            f"Found {len(merged_symptoms)} symptom(s), {len(out.warning_signs)} warning sign(s).",
+            status="info",
+            node="nlp_node",
+        )
         completed = _utc_now()
         return {
             "extracted_nlp": out_dict,
@@ -498,6 +510,11 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
         payload = out.model_dump()
         payload["protocol_references"] = merged_refs
         payload["relevant_passages"] = merged_passages
+        emit_progress(
+            f"Found {len(merged_refs)} protocol reference(s) for this case.",
+            status="info",
+            node="rag_node",
+        )
 
         return {
             "retrieved_protocols": payload,
@@ -549,6 +566,11 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
     protocol_criteria = (state.get("retrieved_protocols") or {}).get("relevant_passages", [])
 
     try:
+        emit_progress(
+            "Score NEWS2, qSOFA and the acuity band.",
+            status="running",
+            node="risk_node",
+        )
         out = run_risk_assessment(
             RiskAssessmentInput(
                 symptoms=symptoms,
@@ -560,6 +582,12 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
                 },
                 protocol_criteria=protocol_criteria,
             )
+        )
+        emit_progress(
+            f"NEWS2 {out.news2_score} ({out.news2_risk_band}), "
+            f"{len(out.critical_alerts)} critical alert(s).",
+            status="info",
+            node="risk_node",
         )
         completed = _utc_now()
         return {
@@ -614,6 +642,13 @@ async def image_node(state: TriageState) -> dict[str, Any]:
     model_summaries: list[dict[str, Any]] = []
     errors: list[str] = []
 
+    if refs:
+        emit_progress(
+            "Load the image model once, then read each image. This can take about 20 to 30 seconds.",
+            status="running",
+            node="image_node",
+        )
+
     for ref in refs:
         resolved = _resolve_image_path(str(ref.get("image_path") or ""))
         if resolved is None:
@@ -654,6 +689,12 @@ async def image_node(state: TriageState) -> dict[str, Any]:
     limitations = list(dict.fromkeys(limitations))
     completed = _utc_now()
     ran = bool(results)
+    if refs:
+        emit_progress(
+            f"Image read finished. {len(findings)} candidate finding(s).",
+            status="info" if not errors else "failed",
+            node="image_node",
+        )
 
     updates: dict[str, Any] = {
         "image_analysis": {
@@ -764,6 +805,12 @@ async def report_node(state: TriageState) -> dict[str, Any]:
         missing_info.append("Vital signs not provided")
     missing_info = [item for item in missing_info if item not in unsupported]
 
+    emit_progress(
+        "Write the report with the local language model. A failed check can send it back once.",
+        status="running",
+        node="report_node",
+        event_type="thinking",
+    )
     report = await run_report_generator(
         ReportGeneratorInput(
             patient_id=state["patient_id"],
@@ -790,6 +837,11 @@ async def report_node(state: TriageState) -> dict[str, Any]:
     )
     completed = _utc_now()
     report_dict = report.model_dump(mode="json")
+    emit_progress(
+        f"Report {report.report_id} is ready for clinician review.",
+        status="info",
+        node="report_node",
+    )
 
     return {
         "triage_report": report_dict,
@@ -817,6 +869,12 @@ async def verify_node(state: TriageState) -> dict[str, Any]:
     attempts = int(state.get("verification_attempts", 0) or 0) + 1
     verdict = verify_report(report=state.get("triage_report") or {}, state=state)
     verdict["attempt"] = attempts
+    emit_progress(
+        f"Checked {verdict['claims_checked']} statement(s): "
+        f"{len(verdict['unsupported'])} unsupported.",
+        status="info" if not verdict["unsupported"] else "failed",
+        node="verify_node",
+    )
 
     updates: dict[str, Any] = {
         "verification": verdict,
@@ -1006,18 +1064,22 @@ def build_triage_graph(checkpointer: Any = None):
     """Compile the single-orchestrator EmergencyTriageAgent LangGraph workflow."""
     graph = StateGraph(TriageState)
 
-    graph.add_node("intake_node", intake_node)
-    graph.add_node("safety_gate_node", safety_gate_node)
-    graph.add_node("orchestrator_node", orchestrator_node)
-    graph.add_node("nlp_node", nlp_node)
-    graph.add_node("rag_node", rag_node)
-    graph.add_node("risk_node", risk_node)
-    graph.add_node("image_node", image_node)
-    graph.add_node("follow_up_question_node", follow_up_question_node)
-    graph.add_node("report_node", report_node)
-    graph.add_node("verify_node", verify_node)
-    graph.add_node("human_validation_node", human_validation_node)
-    graph.add_node("documentation_node", documentation_node)
+    # Every node is wrapped so a live stream can show its start, end and pause.
+    for name, node_fn in (
+        ("intake_node", intake_node),
+        ("safety_gate_node", safety_gate_node),
+        ("orchestrator_node", orchestrator_node),
+        ("nlp_node", nlp_node),
+        ("rag_node", rag_node),
+        ("risk_node", risk_node),
+        ("image_node", image_node),
+        ("follow_up_question_node", follow_up_question_node),
+        ("report_node", report_node),
+        ("verify_node", verify_node),
+        ("human_validation_node", human_validation_node),
+        ("documentation_node", documentation_node),
+    ):
+        graph.add_node(name, wrap_node(name, node_fn))
 
     graph.add_edge(START, "intake_node")
     graph.add_edge("intake_node", "safety_gate_node")

@@ -184,6 +184,15 @@ export interface TriageEncounterResult {
   updated_at?: string;
 }
 
+export interface ProgressEvent {
+  type: 'stage' | 'thinking' | 'info' | 'result' | 'error';
+  message: string;
+  node?: string | null;
+  status?: 'running' | 'done' | 'failed' | 'paused' | 'info';
+  timestamp?: string;
+  result?: TriageEncounterResult;
+}
+
 export interface HumanValidationPayload {
   action: 'Approve' | 'Modify' | 'Reject' | 'Request_additional_information';
   reviewer_id: string;

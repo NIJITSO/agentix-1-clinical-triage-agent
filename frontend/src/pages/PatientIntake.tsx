@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { apiClient } from '../api/client';
 import { PatientForm } from '../components/PatientForm';
+import { RunProgressPanel } from '../components/RunProgressPanel';
 import { ErrorBanner } from '../components/ui/FeedbackStates';
+import { useLiveRun } from '../hooks/useLiveRun';
 import type { PatientIntakePayload, TriageEncounterResult } from '../types';
 
 interface PatientIntakeProps {
@@ -9,20 +11,11 @@ interface PatientIntakeProps {
 }
 
 export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const live = useLiveRun<TriageEncounterResult>();
 
   const handleSubmit = async (payload: PatientIntakePayload) => {
-    setSubmitting(true);
-    setError(null);
-    try {
-      const result = await apiClient.runTriage(payload);
-      onComplete(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to execute triage workflow');
-    } finally {
-      setSubmitting(false);
-    }
+    const result = await live.run((onEvent) => apiClient.runTriageStream(payload, onEvent));
+    if (result) onComplete(result);
   };
 
   return (
@@ -36,12 +29,19 @@ export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
         </div>
       </div>
 
-      {error && <ErrorBanner title="Triage Workflow Execution Error" message={error} />}
+      {live.error && <ErrorBanner title="Triage Workflow Execution Error" message={live.error} />}
 
       <PatientForm
-        submitting={submitting}
+        submitting={live.running}
         onLoadP001={() => apiClient.getSampleP001()}
         onSubmit={handleSubmit}
+      />
+
+      <RunProgressPanel
+        running={live.running}
+        events={live.events}
+        startedAt={live.startedAt}
+        error={live.error}
       />
     </div>
   );

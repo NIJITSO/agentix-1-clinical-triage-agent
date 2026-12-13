@@ -179,8 +179,11 @@ evaluation/
 | `GET /api/patients/sample/p001` | Synthetic P001 intake payload |
 | `GET /api/patients/{id}/history` | Prior stored encounters |
 | `POST /api/triage/run?mode=agent\|baseline` | Run until a follow-up question or the clinician checkpoint |
+| `POST /api/triage/run/stream` | Same run, streamed as newline-delimited JSON progress events |
 | `POST /api/triage/encounters/{id}/answer` | Answer the open follow-up question; the agent reassesses |
+| `POST /api/triage/encounters/{id}/answer/stream` | Same reassessment, streamed as progress events |
 | `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information` |
+| `POST /api/triage/encounters/{id}/validate/stream` | Same decision, streamed as progress events |
 | `GET /api/triage/encounters` | Recent encounters |
 | `GET /api/triage/encounters/{id}` | Live or persisted encounter |
 | `GET /api/triage/alerts` | Escalation alerts |
