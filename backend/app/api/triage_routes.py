@@ -1,125 +1,93 @@
-"""Triage workflow orchestration, HITL validation, and alert routes."""
+"""Triage workflow orchestration, follow-up answers, HITL validation and alerts."""
 
+import asyncio
 import json
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 from uuid import uuid4
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.triage_agent import triage_agent
-from app.config import PROJECT_ROOT, settings
+from app.config import settings
 from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
-from app.models.triage import HumanValidationAction
-from app.services.device_integration_service import (
-    parse_fhir_observation_bundle_detailed,
-    parse_hl7v2_oru_message_detailed,
-)
+from app.models.triage import FollowUpAnswer, HumanValidationAction
 from app.tools.escalation_tool import ACTIVE_ALERTS
-from app.tools.medical_image_tool import SUPPORTED_IMAGE_EXTENSIONS, MedicalImageInput, run_medical_image_analyzer
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
-UPLOADS_DIR = PROJECT_ROOT / "backend" / "uploads"
+
+ALLOWED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".dcm", ".dicom"}
+
+
+@router.post("/run")
+async def run_triage_workflow(
+    intake: PatientIntakeRequest,
+    mode: Optional[Literal["agent", "baseline"]] = None,
+) -> dict:
+    """Run the agent until a follow-up question or the human-validation checkpoint."""
+    return await triage_agent.start_triage(intake, mode=mode)
 
 
 @router.post("/upload-image")
 async def upload_medical_image(
     file: UploadFile = File(...),
-    image_type: Literal["X-ray", "CT", "MRI", "Other"] = "X-ray",
-    clinical_context: Optional[str] = None,
+    image_type: Literal["X-ray", "CT", "MRI", "Other"] = Form("X-ray"),
+    clinical_context: Optional[str] = Form(None),
 ) -> dict:
-    """Upload a PNG/JPEG/DICOM medical image with size/corruption checks and TOOL_03 preprocessing."""
-    filename = Path(file.filename or "upload.bin").name
-    ext = Path(filename).suffix.lower()
-    if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+    """Store one image in the local upload folder and return the reference for intake."""
+    name = Path(file.filename or "image").name
+    suffix = Path(name).suffix.lower()
+    if suffix not in ALLOWED_IMAGE_SUFFIXES:
         raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported image extension '{ext}'. Supported: {sorted(SUPPORTED_IMAGE_EXTENSIONS)}",
+            status_code=415,
+            detail=f"Unsupported image type '{suffix or 'none'}'. Allowed: {sorted(ALLOWED_IMAGE_SUFFIXES)}",
         )
 
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
-    if len(content) > settings.max_upload_bytes:
+    data = await file.read(settings.max_upload_bytes + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+    if len(data) > settings.max_upload_bytes:
         raise HTTPException(
             status_code=413,
-            detail=f"File size ({len(content)} bytes) exceeds max upload limit ({settings.max_upload_bytes} bytes).",
+            detail=f"Image is larger than the {settings.max_upload_bytes // (1024 * 1024)} MB limit.",
         )
 
-    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-    dest = UPLOADS_DIR / f"{uuid4().hex[:10]}_{filename}"
-    dest.write_bytes(content)
+    settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid4().hex[:12]}{suffix}"
+    stored_path = settings.upload_dir / stored_name
+    await asyncio.to_thread(stored_path.write_bytes, data)
 
-    analysis = run_medical_image_analyzer(
-        MedicalImageInput(
-            image_path=str(dest),
-            image_type=image_type,
-            clinical_context=clinical_context,
-        )
-    )
-    if analysis.analysis_status == "failed":
-        dest.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail={"error": "Corrupted or invalid medical image", "limitations": analysis.limitations})
-
-    return {"image_path": str(dest), "analysis": analysis.model_dump()}
-
-
-class DeviceIngestRequest(BaseModel):
-    """Bedside monitor / EHR observation ingestion payload (FHIR R4 Bundle or HL7v2 ORU)."""
-
-    patient_id: str = Field(..., min_length=1)
-    age: Optional[int] = Field(default=None, ge=0, le=130)
-    protocol: Literal["fhir_r4", "hl7v2_oru"]
-    fhir_bundle: Optional[dict[str, Any]] = None
-    hl7v2_message: Optional[str] = None
-    patient_description: Optional[str] = None
-    reported_symptoms: list[str] = Field(default_factory=list)
-
-
-@router.post("/device-ingest")
-async def ingest_device_vitals_and_run_triage(payload: DeviceIngestRequest) -> dict:
-    """Parse HL7 FHIR R4 Observations or HL7v2 ORU^R01 monitor data and run EmergencyTriageAgent."""
-    if payload.protocol == "fhir_r4":
-        if not payload.fhir_bundle:
-            raise HTTPException(status_code=400, detail="fhir_bundle is required for protocol='fhir_r4'.")
-        ingestion = parse_fhir_observation_bundle_detailed(payload.fhir_bundle, age=payload.age)
-    else:
-        if not payload.hl7v2_message:
-            raise HTTPException(status_code=400, detail="hl7v2_message is required for protocol='hl7v2_oru'.")
-        ingestion = parse_hl7v2_oru_message_detailed(payload.hl7v2_message, age=payload.age)
-
-    if ingestion.ack_status == "AR":
-        raise HTTPException(status_code=400, detail={"ack": "AR", "errors": ingestion.errors})
-
-    intake = PatientIntakeRequest(
-        patient_id=payload.patient_id,
-        age=payload.age,
-        patient_description=payload.patient_description,
-        reported_symptoms=payload.reported_symptoms,
-        vital_signs=ingestion.vital_signs,
-        source=f"device_{payload.protocol}",
-    )
-    triage_res = await triage_agent.start_triage(intake)
-    triage_res["device_ingestion"] = {
-        "ack_status": ingestion.ack_status,
-        "warnings": ingestion.warnings,
-        "errors": ingestion.errors,
-        "patient_reference": ingestion.patient_reference,
-        "encounter_reference": ingestion.encounter_reference,
-        "device_reference": ingestion.device_reference,
-        "live_transport_connected": ingestion.live_transport_connected,
+    return {
+        "image_path": stored_name,
+        "image_type": image_type,
+        "clinical_context": clinical_context,
+        "size_bytes": len(data),
     }
-    return triage_res
 
 
-@router.post("/run")
-async def run_triage_workflow(intake: PatientIntakeRequest) -> dict:
-    """Start EmergencyTriageAgent workflow up to the mandatory human-validation checkpoint."""
-    result = await triage_agent.start_triage(intake)
-    return result
+@router.get("/imaging/status")
+async def imaging_status() -> dict:
+    """Report whether the optional imaging model can run on this server."""
+    from app.services.medical_imaging_service import MedicalImagingModelRunner
+
+    return {
+        "tool_enabled": settings.enable_optional_imaging_tool,
+        "model_enabled": settings.enable_imaging_models,
+        "checkpoint": settings.imaging_checkpoint,
+        "dependencies_installed": MedicalImagingModelRunner._cxr_deps_installed(),
+    }
+
+
+@router.post("/encounters/{encounter_id}/answer")
+async def answer_follow_up_question(encounter_id: str, answer: FollowUpAnswer) -> dict:
+    """Answer the agent's open follow-up question; the workflow then reassesses."""
+    try:
+        return await triage_agent.answer_follow_up(encounter_id, answer)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/encounters/{encounter_id}/validate")
@@ -179,6 +147,8 @@ async def get_triage_encounter(
     return {
         "encounter_id": rec.encounter_id,
         "patient_id": rec.patient_id,
+        "agent_mode": "agent",
+        "status": "validated" if rec.validation_status in ("approved", "modified", "rejected") else "awaiting_human_validation",
         "safety_status": rec.safety_status,
         "validation_status": rec.validation_status,
         "escalation_triggered": rec.safety_status == "urgent_human_assessment_required",
@@ -186,6 +156,11 @@ async def get_triage_encounter(
         "execution_plan": [],
         "tool_trace": json.loads(rec.tool_trace_json) if rec.tool_trace_json else [],
         "triage_report": json.loads(rec.report_json) if rec.report_json else None,
+        "observations": None,
+        "decision_trace": [],
+        "pending_question": None,
+        "answered_questions": [],
+        "verification": None,
         "errors": [],
         "human_decision": json.loads(rec.human_decision_json) if rec.human_decision_json else None,
     }

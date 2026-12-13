@@ -110,6 +110,7 @@ export const App: React.FC = () => {
               encounter={selectedEncounter}
               onOpenReport={() => setActiveRoute('report')}
               onGoToIntake={() => setActiveRoute('intake')}
+              onUpdated={handleEncounterUpdated}
             />
           )}
 

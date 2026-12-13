@@ -94,14 +94,26 @@ def run_medical_image_analyzer(input_data: MedicalImageInput) -> MedicalImageAna
     )
 
     limitations: list[str] = list(preprocessed.warnings or [])
-    if predictions:
+    # Only findings at or above the screening threshold are shown as candidates
+    above_threshold = [p for p in predictions if float(p.get("raw_score", 0.0)) >= 0.5]
+    if above_threshold:
         candidate_findings = [
-            f"{p['abnormality']} (raw uncalibrated score: {p['raw_score']:.2f})" for p in predictions
+            f"{p['abnormality']} (raw uncalibrated score: {p['raw_score']:.2f})" for p in above_threshold
         ]
     else:
         candidate_findings = []
+        if predictions:
+            limitations.append(
+                "No pathology reached the 0.50 screening threshold; this does not rule out disease."
+            )
+        else:
+            limitations.append(
+                f"Automated pathology inference did not run ({model_status.inference_status}: {model_status.fallback_reason})."
+            )
+
+    if model_status.inference_status == "completed":
         limitations.append(
-            f"Automated pathology inference did not run ({model_status.inference_status}: {model_status.fallback_reason})."
+            "Raw model scores are not calibrated clinical probabilities and require radiologist review."
         )
 
     return MedicalImageAnalysisOutput(

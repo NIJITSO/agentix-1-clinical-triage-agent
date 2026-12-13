@@ -1,5 +1,7 @@
 # Agentix_1 — Full Project Report (Architecture, Results, Tests, Requirements & Recommendations)
 
+> **Scope note (current):** the agent path is TOOL_01, TOOL_02, TOOL_04, TOOL_05, TOOL_06, TOOL_07 and TOOL_08, plus the mandatory safety layer, follow-up questions and report verification. Imaging (TOOL_03/CT/MRI/DenseNet), PACS, HL7/FHIR device ingestion and the external ML risk model are **set aside as future work** and are not connected. See [Future Work](FUTURE_WORK.md).
+
 [← Back to Main README](../README.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Tools Reference](TOOLS_REFERENCE.md) | [Production Roadmap](PRODUCTION_ROADMAP.md)
 
 **Project:** `Agentix_1` — Multimodal AI Agent for Emergency Department Triage and Clinical Prioritization  

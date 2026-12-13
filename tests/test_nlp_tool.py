@@ -41,6 +41,28 @@ async def test_nlp_negation_scope_10_required_cases(text, expected_positive, exp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text,expected_positive,expected_negated",
+    [
+        ("The patient did not have chest pain.", [], ["Chest pain"]),
+        ("Patient has not had any fever.", [], ["Fever"]),
+        ("Chest pain is absent.", [], ["Chest pain"]),
+        ("The patient is not short of breath.", [], ["Difficulty breathing"]),
+        ("Je n'ai pas de fièvre et je tousse.", ["Cough"], ["Fever"]),
+        ("Chest pain is not severe.", ["Chest pain"], []),
+    ],
+)
+async def test_nlp_negation_regressions(text, expected_positive, expected_negated):
+    """Regression cases for the remaining negation bugs (auxiliary, absence, French coordination)."""
+    result = await run_medical_nlp_extractor(MedicalNLPInput(patient_description=text))
+    for pos in expected_positive:
+        assert pos in result.symptoms, f"Expected '{pos}' in positive symptoms for: {text}"
+    for neg in expected_negated:
+        assert neg in result.negated_symptoms, f"Expected '{neg}' in negated_symptoms for: {text}"
+        assert neg not in result.symptoms, f"Negated '{neg}' leaked into symptoms for: {text}"
+
+
+@pytest.mark.asyncio
 async def test_nlp_temporal_classification_all_statuses():
     # 1. Current
     cur = await run_medical_nlp_extractor(

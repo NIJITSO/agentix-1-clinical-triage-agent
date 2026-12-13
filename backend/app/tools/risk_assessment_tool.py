@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 from app.models.triage import RiskAssessmentOutput
 from app.safety.clinical_guardrails import evaluate_clinical_guardrails
 from app.services.clinical_scores_service import compute_clinical_scores
-from app.services.risk_model_service import external_risk_model
 
 
 class RiskAssessmentInput(BaseModel):
@@ -86,17 +85,10 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
     if not input_data.symptoms:
         insufficient_flags.append("No structured symptoms documented")
 
-    # External validated dataset ML model (None unless an externally validated artifact is loaded)
-    risk_score = external_risk_model.predict_calibrated_risk(merged_vitals)
-    if risk_score is not None:
-        model_status = "externally_validated_ml_plus_rules"
-        model_version = external_risk_model.model_card_version
-        supporting_evidence.append(
-            f"Externally validated ML risk probability: {risk_score:.2f} ({model_version})"
-        )
-    else:
-        model_status = "clinical_rules_and_news2_only"
-        model_version = "news2-qsofa-guardrails-v1"
+    # External ML risk model is future work and is not loaded in this prototype
+    risk_score = None
+    model_status = "clinical_rules_and_news2_only"
+    model_version = "news2-qsofa-guardrails-v1"
 
     if input_data.protocol_criteria:
         supporting_evidence.append(f"Cross-checked {len(input_data.protocol_criteria)} retrieved protocol passage(s)")

@@ -1,0 +1,187 @@
+{
+  "evaluation": "tool_03_medical_image_analyzer",
+  "timestamp_utc": "2026-12-13T13:30:43.158436+00:00",
+  "llm_mode": "deterministic",
+  "reproducibility": {
+    "python_version": "3.14.2",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "repeats_per_image": 5,
+    "sample_source": "https://raw.githubusercontent.com/mlmed/torchxrayvision/main/tests (public torchxrayvision test images)"
+  },
+  "note": "Engineering and runtime indicators only. No labelled clinical dataset was used, so this is not a measure of diagnostic accuracy. Scores are raw and uncalibrated.",
+  "model": {
+    "model_identifier": "densenet121-res224-all",
+    "device": "cpu",
+    "load_ms_weights_cached_on_disk": 237.58,
+    "preprocess_ms_mean": 41.42,
+    "inference_ms_mean": 224.44,
+    "inference_ms_p50": 216.78,
+    "inference_ms_p95": 293.97,
+    "inference_runs": 20,
+    "repeat_max_abs_score_delta": 0.0,
+    "reference_max_abs_score_delta": 4e-05,
+    "reference_deltas": {
+      "Cardiomegaly": 1.5e-05,
+      "Fibrosis": 4e-05,
+      "Infiltration": 1.9e-05,
+      "Nodule": 2.1e-05,
+      "Pleural_Thickening": 1.8e-05
+    },
+    "per_image": [
+      {
+        "image": "00000001_000.png",
+        "source": "NIH ChestX-ray14 test image",
+        "preprocess_ms": 18.46,
+        "inference_status": "completed",
+        "model_backend": "torchxrayvision:densenet121-res224-all",
+        "inference_ms": 282.16,
+        "top_findings": [
+          {
+            "abnormality": "Cardiomegaly",
+            "raw_score": 0.6215
+          },
+          {
+            "abnormality": "Fibrosis",
+            "raw_score": 0.5402
+          },
+          {
+            "abnormality": "Infiltration",
+            "raw_score": 0.522
+          }
+        ],
+        "all_scores": {
+          "Cardiomegaly": 0.6215,
+          "Fibrosis": 0.5402,
+          "Infiltration": 0.522,
+          "Pleural_Thickening": 0.5104,
+          "Nodule": 0.5092
+        }
+      },
+      {
+        "image": "00027426_000.png",
+        "source": "NIH ChestX-ray14 test image",
+        "preprocess_ms": 17.26,
+        "inference_status": "completed",
+        "model_backend": "torchxrayvision:densenet121-res224-all",
+        "inference_ms": 201.05,
+        "top_findings": [
+          {
+            "abnormality": "Mass",
+            "raw_score": 0.606
+          },
+          {
+            "abnormality": "Nodule",
+            "raw_score": 0.5363
+          },
+          {
+            "abnormality": "Lung Lesion",
+            "raw_score": 0.5294
+          }
+        ],
+        "all_scores": {
+          "Mass": 0.606,
+          "Nodule": 0.5363,
+          "Lung Lesion": 0.5294,
+          "Infiltration": 0.5192,
+          "Consolidation": 0.5069
+        }
+      },
+      {
+        "image": "16747_3_1.jpg",
+        "source": "NIH ChestX-ray14 test image",
+        "preprocess_ms": 24.84,
+        "inference_status": "completed",
+        "model_backend": "torchxrayvision:densenet121-res224-all",
+        "inference_ms": 163.5,
+        "top_findings": [
+          {
+            "abnormality": "Nodule",
+            "raw_score": 0.6898
+          },
+          {
+            "abnormality": "Mass",
+            "raw_score": 0.6393
+          },
+          {
+            "abnormality": "Lung Opacity",
+            "raw_score": 0.5907
+          }
+        ],
+        "all_scores": {
+          "Nodule": 0.6898,
+          "Mass": 0.6393,
+          "Lung Opacity": 0.5907,
+          "Infiltration": 0.5317,
+          "Fracture": 0.5192
+        }
+      },
+      {
+        "image": "covid-19-pneumonia-58-prior.jpg",
+        "source": "Known COVID-19 pneumonia image",
+        "preprocess_ms": 105.13,
+        "inference_status": "completed",
+        "model_backend": "torchxrayvision:densenet121-res224-all",
+        "inference_ms": 293.97,
+        "top_findings": [
+          {
+            "abnormality": "Atelectasis",
+            "raw_score": 0.5934
+          },
+          {
+            "abnormality": "Fibrosis",
+            "raw_score": 0.553
+          },
+          {
+            "abnormality": "Cardiomegaly",
+            "raw_score": 0.5128
+          }
+        ],
+        "all_scores": {
+          "Atelectasis": 0.5934,
+          "Fibrosis": 0.553,
+          "Cardiomegaly": 0.5128,
+          "Infiltration": 0.5112,
+          "Pleural_Thickening": 0.5061
+        }
+      }
+    ]
+  },
+  "agent_path": {
+    "encounter_id": "ENC-A5C2E30314",
+    "agent_mode": "agent",
+    "agent_chose_imaging": true,
+    "tool_03_status": "success",
+    "tool_03_model_status": [
+      {
+        "image_type": "X-ray",
+        "pipeline": "densenet121_cxr",
+        "inference_status": "completed",
+        "model_identifier": "densenet121-res224-all",
+        "model_loaded": true,
+        "device": "cpu",
+        "inference_duration_ms": 191.77,
+        "load_duration_ms": 285.55,
+        "analysis_status": "completed"
+      }
+    ],
+    "candidate_findings": [
+      "Cardiomegaly (raw uncalibrated score: 0.62)",
+      "Fibrosis (raw uncalibrated score: 0.54)",
+      "Infiltration (raw uncalibrated score: 0.52)",
+      "Pleural_Thickening (raw uncalibrated score: 0.51)",
+      "Nodule (raw uncalibrated score: 0.51)"
+    ],
+    "report_image_summary": [
+      "Cardiomegaly (raw uncalibrated score: 0.62)",
+      "Fibrosis (raw uncalibrated score: 0.54)",
+      "Infiltration (raw uncalibrated score: 0.52)",
+      "Pleural_Thickening (raw uncalibrated score: 0.51)",
+      "Nodule (raw uncalibrated score: 0.51)",
+      "Raw model scores are not calibrated clinical probabilities and require radiologist review."
+    ],
+    "verification_supported": true,
+    "claims_checked": 13,
+    "end_to_end_ms": 671.57,
+    "errors": []
+  }
+}

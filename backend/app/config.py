@@ -40,10 +40,15 @@ class Settings(BaseSettings):
 
     # Orchestrator limits
     max_orchestrator_iterations: int = 12
+    # "agent" lets the orchestrator observe and choose; "baseline" is the fixed pipeline fallback
+    agent_mode: Literal["agent", "baseline"] = "agent"
+    max_follow_up_questions: int = 2
     enable_optional_imaging_tool: bool = True
-    enable_imaging_models: bool = False
+    enable_imaging_models: bool = True
     imaging_checkpoint: str = "densenet121-res224-all"
     max_upload_bytes: int = 25 * 1024 * 1024
+    upload_dir: Path = PROJECT_ROOT / "backend" / "uploads"
+    max_images_per_encounter: int = 3
     pacs_dicomweb_url: str | None = None
     pacs_auth_token: str | None = None
     pacs_verify_tls: bool = True

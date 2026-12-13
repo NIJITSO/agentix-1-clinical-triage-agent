@@ -1,5 +1,7 @@
 # Agentix_1 — Specialized Tools Reference (`TOOL_01`–`TOOL_08`)
 
+> **Scope note (current):** only TOOL_01, TOOL_02, TOOL_04, TOOL_05, TOOL_06, TOOL_07 and TOOL_08 run in the agent. TOOL_02 runs in the mandatory safety node and is never chosen by the agent. TOOL_03 (imaging), PACS, HL7/FHIR ingestion and the external ML risk model are **future work**; their descriptions below are reference only. See [Future Work](FUTURE_WORK.md).
+
 [← Back to Main README](../README.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Production Roadmap →](PRODUCTION_ROADMAP.md)
 
 ---

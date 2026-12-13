@@ -1,5 +1,7 @@
 # Agentix_1 — Production & Real-World Readiness Roadmap
 
+> **Status:** this is a roadmap, not a report of completed work. Nothing in this project is production ready, no hospital system is connected, and no interoperability or production-readiness claim is made. Implemented today: one agent, deterministic safety outside the agent, follow-up questions, report verification, clinician approval and audit logging.
+
 [← Back to Main README](../README.md) | [Full Project Report](PROJECT_REPORT.md) | [User & Business Guide](USER_AND_BUSINESS_GUIDE.md) | [Tools Reference](TOOLS_REFERENCE.md)
 
 > **Current Status:** `Agentix_1` (`EmergencyTriageAgent`) is a **working prototype MVP** suitable for architectural demonstrations, synthetic testing, and academic/engineering evaluation. It is **not yet certified or hardened for live clinical care**. This document details every technical, clinical, interoperability, and regulatory requirement to reach real-world Emergency Department deployment.

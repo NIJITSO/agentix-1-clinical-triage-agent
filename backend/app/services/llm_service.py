@@ -12,14 +12,16 @@ from app.config import settings
 
 logger = logging.getLogger("agentix.llm")
 
+DEFAULT_QUERY = "General emergency triage assessment protocol"
+
 
 class LLMReasoningService:
-    """Bounded LLM reasoning component for the single orchestrator agent.
+    """Bounded reasoning component for the single orchestrator agent.
 
     Supports:
     - OpenAI-compatible Chat Completions (OpenAI, Ollama, vLLM, etc.)
     - Google Gemini Generative Language API
-    - Deterministic structured planner fallback when no API key is configured
+    - Deterministic rule-based planner fallback when no API key is configured
     """
 
     def __init__(self) -> None:
@@ -41,39 +43,71 @@ class LLMReasoningService:
     def active_mode(self) -> str:
         return self.provider
 
-    async def decide_next_action(
+    async def decide_next_step(
         self,
         *,
         system_prompt: str,
-        state_summary: dict[str, Any],
-        available_tools: list[str],
+        observations: dict[str, Any],
+        options: dict[str, Any],
     ) -> dict[str, Any]:
-        """Ask the reasoning engine which tool to run next, constrained to available_tools.
+        """Ask for the next action, constrained to the options given for this turn.
 
-        Falls back safely to deterministic routing if no external LLM is configured
-        or if an external LLM call fails.
+        Falls back to the deterministic rule-based agent when no LLM is configured
+        or when the LLM call fails or returns an action outside the allowed set.
         """
-        if self.provider in ("openai", "ollama") and available_tools:
+        if self.provider in ("openai", "ollama"):
             try:
-                return await self._call_openai_compatible(
-                    system_prompt=system_prompt,
-                    state_summary=state_summary,
-                    available_tools=available_tools,
+                return await self._call_openai_decision(
+                    system_prompt=system_prompt, observations=observations, options=options
                 )
             except Exception as exc:
-                logger.warning("OpenAI-compatible LLM call failed, falling back to deterministic planner: %s", exc)
+                logger.warning("OpenAI-compatible LLM call failed, using rule-based agent: %s", exc)
 
-        if self.provider == "gemini" and available_tools:
+        if self.provider == "gemini":
             try:
-                return await self._call_gemini(
-                    system_prompt=system_prompt,
-                    state_summary=state_summary,
-                    available_tools=available_tools,
+                return await self._call_gemini_decision(
+                    system_prompt=system_prompt, observations=observations, options=options
                 )
             except Exception as exc:
-                logger.warning("Gemini LLM call failed, falling back to deterministic planner: %s", exc)
+                logger.warning("Gemini LLM call failed, using rule-based agent: %s", exc)
 
-        return self._deterministic_plan(state_summary=state_summary, available_tools=available_tools)
+        return self._rule_based_step(observations=observations, options=options)
+
+    def _normalize_step(
+        self,
+        raw: dict[str, Any],
+        *,
+        options: dict[str, Any],
+        mode: str,
+    ) -> dict[str, Any]:
+        """Reject any action or option that was not offered to the model."""
+        action = str(raw.get("action") or "").strip()
+        question_id = raw.get("question_id")
+        question = next((q for q in options.get("questions") or [] if q["id"] == question_id), None)
+
+        if action == "ask_question" and question is None:
+            raise ValueError(f"LLM asked an unknown or unavailable question: {question_id}")
+
+        tool = raw.get("tool")
+        if action == "run_tool":
+            tool = tool if tool in (options.get("tools") or []) else (options.get("tools") or [None])[0]
+        else:
+            tool = None
+
+        if action == "repeat_search" and not options.get("can_refine_search"):
+            raise ValueError("LLM requested a repeated protocol search when it is not allowed")
+
+        if action not in (options.get("actions") or []):
+            raise ValueError(f"LLM chose an unavailable action: {action}")
+
+        return {
+            "action": action,
+            "tool": tool,
+            "query": (str(raw.get("query")).strip() or options.get("default_query")) if action == "repeat_search" else None,
+            "question": question,
+            "rationale": str(raw.get("rationale") or "Selected from the observed clinical findings."),
+            "mode": mode,
+        }
 
     async def synthesize_explanation(
         self,
@@ -112,7 +146,31 @@ class LLMReasoningService:
             except Exception as exc:
                 logger.warning("LLM explanation synthesis failed, using deterministic template: %s", exc)
 
-        return self._deterministic_explanation(verified_context)
+        return self.deterministic_explanation(verified_context)
+
+    def deterministic_explanation(self, verified_context: dict[str, Any]) -> str:
+        """Template explanation built only from verified tool outputs."""
+        symptoms = verified_context.get("symptoms") or []
+        observations = verified_context.get("clinical_observations") or []
+        missing = verified_context.get("missing_information") or []
+        safety_status = verified_context.get("safety_status", "routine")
+
+        parts: list[str] = []
+        if symptoms or observations:
+            parts.append(
+                "The reported symptoms and available measurements contain concerning findings that require prompt clinical assessment."
+                if safety_status == "urgent_human_assessment_required"
+                else "Structured triage tools evaluated the documented symptoms and available measurements."
+            )
+        else:
+            parts.append("Limited clinical inputs were provided for this encounter.")
+
+        if missing:
+            parts.append(
+                f"Unavailable measurements ({', '.join(missing)}) were not assumed normal and require clinician follow-up."
+            )
+        parts.append("All findings are advisory and pending qualified healthcare professional validation.")
+        return " ".join(parts)
 
     async def extract_clinical_entities(
         self,
@@ -188,12 +246,25 @@ class LLMReasoningService:
             logger.warning("LLM clinical NER extraction failed, using deterministic NER: %s", exc)
         return None
 
-    async def _call_openai_compatible(
+    @staticmethod
+    def _decision_payload(observations: dict[str, Any], options: dict[str, Any]) -> str:
+        return (
+            f"Allowed actions: {options.get('actions')}\n"
+            f"Allowed tools: {options.get('tools')}\n"
+            f"Allowed questions: "
+            f"{[{'id': q['id'], 'question': q['question'], 'reason': q['reason']} for q in options.get('questions') or []]}\n"
+            f"Search refinement allowed: {options.get('can_refine_search')}\n"
+            f"Clinical observations: {json.dumps(observations, default=str)}\n"
+            'Respond strictly with JSON: {"action": "...", "tool": "...", "query": "...", '
+            '"question_id": "...", "rationale": "..."}'
+        )
+
+    async def _call_openai_decision(
         self,
         *,
         system_prompt: str,
-        state_summary: dict[str, Any],
-        available_tools: list[str],
+        observations: dict[str, Any],
+        options: dict[str, Any],
     ) -> dict[str, Any]:
         api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY") or "ollama"
         base_url = (
@@ -202,21 +273,6 @@ class LLMReasoningService:
             else (settings.openai_base_url or "https://api.openai.com/v1")
         ).rstrip("/")
 
-        tool_def = {
-            "type": "function",
-            "function": {
-                "name": "select_triage_tool",
-                "description": "Select the next specialized triage tool to execute.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "next_tool": {"type": "string", "enum": available_tools},
-                        "rationale": {"type": "string"},
-                    },
-                    "required": ["next_tool", "rationale"],
-                },
-            },
-        }
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
                 f"{base_url}/chat/completions",
@@ -224,33 +280,24 @@ class LLMReasoningService:
                 json={
                     "model": settings.llm_model,
                     "temperature": 0.0,
-                    "tools": [tool_def],
-                    "tool_choice": {"type": "function", "function": {"name": "select_triage_tool"}},
+                    "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": json.dumps(state_summary, default=str)},
+                        {"role": "user", "content": self._decision_payload(observations, options)},
                     ],
                 },
             )
             resp.raise_for_status()
-            msg = resp.json()["choices"][0]["message"]
-            tool_calls = msg.get("tool_calls") or []
-            if tool_calls:
-                args = json.loads(tool_calls[0]["function"]["arguments"])
-                if args.get("next_tool") in available_tools:
-                    return {
-                        "next_tool": args["next_tool"],
-                        "rationale": args.get("rationale", "Selected via LLM tool-calling."),
-                        "mode": self.provider,
-                    }
-        return self._deterministic_plan(state_summary=state_summary, available_tools=available_tools)
+            content = resp.json()["choices"][0]["message"]["content"]
+            raw = json.loads(re.sub(r"```json|```", "", content).strip())
+            return self._normalize_step(raw, options=options, mode=self.provider)
 
-    async def _call_gemini(
+    async def _call_gemini_decision(
         self,
         *,
         system_prompt: str,
-        state_summary: dict[str, Any],
-        available_tools: list[str],
+        observations: dict[str, Any],
+        options: dict[str, Any],
     ) -> dict[str, Any]:
         api_key = settings.gemini_api_key or os.getenv("GEMINI_API_KEY")
         if not api_key:
@@ -259,85 +306,125 @@ class LLMReasoningService:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {
-                            "text": (
-                                f"Available tools: {available_tools}\n"
-                                f"State summary: {json.dumps(state_summary, default=str)}\n"
-                                "Respond strictly with JSON: {\"next_tool\": \"<tool>\", \"rationale\": \"<why>\"}"
-                            )
-                        }
-                    ],
-                }
-            ],
+            "contents": [{"role": "user", "parts": [{"text": self._decision_payload(observations, options)}]}],
             "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
         }
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(re.sub(r"```json|```", "", text).strip())
-            if parsed.get("next_tool") in available_tools:
-                return {
-                    "next_tool": parsed["next_tool"],
-                    "rationale": parsed.get("rationale", "Selected via Gemini structured planner."),
-                    "mode": "gemini",
-                }
-        return self._deterministic_plan(state_summary=state_summary, available_tools=available_tools)
+            raw = json.loads(re.sub(r"```json|```", "", text).strip())
+            return self._normalize_step(raw, options=options, mode="gemini")
 
-    @staticmethod
-    def _deterministic_plan(
+    def _rule_based_step(
+        self,
         *,
-        state_summary: dict[str, Any],
-        available_tools: list[str],
+        observations: dict[str, Any],
+        options: dict[str, Any],
     ) -> dict[str, Any]:
-        priority_order = [
-            "medical_nlp_extractor",
-            "vital_signs_analyzer",
-            "medical_knowledge_retrieval",
-            "clinical_risk_assessment",
-            "medical_image_analyzer",
-            "triage_report_generator",
-        ]
-        for candidate in priority_order:
-            if candidate in available_tools:
-                return {
-                    "next_tool": candidate,
-                    "rationale": f"Deterministic clinical orchestration selected '{candidate}' based on available inputs and workflow state.",
-                    "mode": "deterministic",
-                }
+        """Deterministic agent. Same observations and choices, no LLM.
+
+        This is the fallback when no LLM is configured and the reference
+        implementation used by the evaluation of the agent.
+        """
+        actions = options.get("actions") or []
+        tools = options.get("tools") or []
+        questions = options.get("questions") or []
+        symptoms = observations.get("symptoms") or []
+        missing = observations.get("missing_measurements") or []
+
+        if "medical_nlp_extractor" in tools:
+            return {
+                "action": "run_tool",
+                "tool": "medical_nlp_extractor",
+                "query": None,
+                "question": None,
+                "rationale": "The narrative has not been structured into symptoms and negations yet.",
+                "mode": "deterministic_agent",
+            }
+
+        if "ask_question" in actions and questions:
+            question = questions[0]
+            return {
+                "action": "ask_question",
+                "tool": None,
+                "query": None,
+                "question": question,
+                "rationale": (
+                    f"{question['reason']} Missing: {', '.join(missing) or 'no measurement recorded'}."
+                ),
+                "mode": "deterministic_agent",
+            }
+
+        if "medical_image_analyzer" in tools:
+            images = observations.get("available_images") or []
+            image_type = images[0].get("image_type", "X-ray") if images else "X-ray"
+            return {
+                "action": "run_tool",
+                "tool": "medical_image_analyzer",
+                "query": None,
+                "question": None,
+                "rationale": (
+                    f"A {image_type} image is attached and has not been read. "
+                    "The model can add thoracic findings to the picture. Its output is advisory only."
+                ),
+                "mode": "deterministic_agent",
+            }
+
+        if "medical_knowledge_retrieval" in tools:
+            query = options.get("default_query") or DEFAULT_QUERY
+            return {
+                "action": "run_tool",
+                "tool": "medical_knowledge_retrieval",
+                "query": query,
+                "question": None,
+                "rationale": (
+                    f"No approved protocol yet covers the documented findings ({', '.join(symptoms) or 'no symptom'})."
+                ),
+                "mode": "deterministic_agent",
+            }
+
+        if "clinical_risk_assessment" in tools:
+            observations_text = observations.get("abnormal_observations") or []
+            return {
+                "action": "run_tool",
+                "tool": "clinical_risk_assessment",
+                "query": None,
+                "question": None,
+                "rationale": (
+                    "Structured findings are available and have not been scored yet"
+                    + (f": {'; '.join(observations_text[:2])}." if observations_text else ".")
+                ),
+                "mode": "deterministic_agent",
+            }
+
+        if "repeat_search" in actions:
+            worn = observations.get("protocol_titles") or []
+            query = (
+                f"{options.get('default_query')}. Protocol for immediate resuscitation, "
+                "hypotension and NEWS2 escalation"
+            )
+            return {
+                "action": "repeat_search",
+                "tool": None,
+                "query": query,
+                "question": None,
+                "rationale": (
+                    "The first search returned "
+                    + (f"{len(worn)} protocol(s)" if worn else "no protocol")
+                    + " and no passage covers the missing measurement or escalation step."
+                ),
+                "mode": "deterministic_agent",
+            }
+
         return {
-            "next_tool": available_tools[0] if available_tools else "triage_report_generator",
-            "rationale": "Proceeding to next available workflow step.",
-            "mode": "deterministic",
+            "action": "generate_report",
+            "tool": None,
+            "query": None,
+            "question": None,
+            "rationale": "All useful tools ran and no blocking evidence gap remains.",
+            "mode": "deterministic_agent",
         }
-
-    @staticmethod
-    def _deterministic_explanation(verified_context: dict[str, Any]) -> str:
-        symptoms = verified_context.get("symptoms") or []
-        observations = verified_context.get("clinical_observations") or []
-        missing = verified_context.get("missing_information") or []
-        safety_status = verified_context.get("safety_status", "routine")
-
-        parts: list[str] = []
-        if symptoms or observations:
-            parts.append(
-                "The reported symptoms and available measurements contain concerning findings that require prompt clinical assessment."
-                if safety_status == "urgent_human_assessment_required"
-                else "Structured triage tools evaluated the documented symptoms and available measurements."
-            )
-        else:
-            parts.append("Limited clinical inputs were provided for this encounter.")
-
-        if missing:
-            parts.append(
-                f"Unavailable measurements ({', '.join(missing)}) were not assumed normal and require clinician follow-up."
-            )
-        parts.append("All findings are advisory and pending qualified healthcare professional validation.")
-        return " ".join(parts)
 
 
 llm_service = LLMReasoningService()

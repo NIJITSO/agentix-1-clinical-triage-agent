@@ -24,6 +24,7 @@ class PreprocessedImageResult:
     ct_windowing: Optional[dict[str, Any]] = None
     mri_metadata: Optional[dict[str, Any]] = None
     warnings: list[str] | None = None
+    model_input: Optional[np.ndarray] = None
 
 
 def select_imaging_pipeline(image_type: str, clinical_context: Optional[str] = None) -> str:
@@ -71,12 +72,14 @@ def _preprocess_standard_image(
             tensor = np.asarray(padded, dtype=np.float32) / 255.0
             gray_for_metrics = np.mean(tensor, axis=-1)
             channels = 3
+            model_input = np.asarray(converted.convert("L"), dtype=np.float32) / 255.0
         else:
             converted = transposed.convert("L")
             padded = ImageOps.pad(converted, target_size, method=Image.Resampling.BILINEAR, color=0)
             tensor = np.asarray(padded, dtype=np.float32) / 255.0
             gray_for_metrics = tensor
             channels = 1
+            model_input = np.asarray(converted, dtype=np.float32) / 255.0
 
     clipping_frac = float(np.mean((gray_for_metrics <= 0.01) | (gray_for_metrics >= 0.99)))
     summary = {
@@ -94,7 +97,9 @@ def _preprocess_standard_image(
         "orientation_corrected": orientation_corrected,
         "photometric_inverted": False,
     }
-    return PreprocessedImageResult(tensor=tensor, dicom_metadata={}, preprocessing_summary=summary)
+    return PreprocessedImageResult(
+        tensor=tensor, dicom_metadata={}, preprocessing_summary=summary, model_input=model_input
+    )
 
 
 def _preprocess_dicom(
@@ -240,6 +245,7 @@ def _preprocess_dicom(
         ct_windowing=ct_windowing_info,
         mri_metadata=mri_info,
         warnings=warnings or None,
+        model_input=norm_2d,
     )
 
 
@@ -274,7 +280,17 @@ class MedicalImagingModelRunner:
         self._cxr_device: str = "cpu"
         self._cxr_checked: bool = False
         self._cxr_loaded: bool = False
+        self._cxr_load_ms: Optional[float] = None
         self._cxr_error: Optional[str] = None
+
+    @staticmethod
+    def _prepare_model_input(preprocessed: PreprocessedImageResult) -> np.ndarray:
+        """Return the full-resolution grayscale image scaled to 0..1 (pre-resize)."""
+        base = preprocessed.model_input if preprocessed.model_input is not None else preprocessed.tensor
+        arr = np.asarray(base, dtype=np.float32)
+        if arr.ndim == 3:
+            arr = arr.mean(axis=-1)
+        return arr
 
     @staticmethod
     def _cxr_deps_installed() -> bool:
@@ -350,24 +366,35 @@ class MedicalImagingModelRunner:
 
         try:
             import torch  # type: ignore
+            import torchvision  # type: ignore
             import torchxrayvision as xrv  # type: ignore
 
             if not self._cxr_checked:
                 self._cxr_checked = True
+                load_start = time.perf_counter()
                 self._cxr_device = "cuda" if torch.cuda.is_available() else "cpu"
                 self._cxr_model = xrv.models.DenseNet(weights=checkpoint)
                 self._cxr_model.eval()
                 self._cxr_model.to(self._cxr_device)
                 self._cxr_labels = list(getattr(self._cxr_model, "pathologies", []))
+                self._cxr_load_ms = round((time.perf_counter() - load_start) * 1000.0, 2)
                 self._cxr_loaded = True
 
             if not self._cxr_loaded or self._cxr_model is None:
                 raise RuntimeError(self._cxr_error or "DenseNet-121 model failed to load.")
 
+            # Same preprocessing as the model card: [-1024, 1024] range, center crop, resize to 224
+            arr = self._prepare_model_input(preprocessed)
+            arr = xrv.datasets.normalize(arr, 1)
+            arr = arr[None, ...]  # add the channel axis the xrv transforms expect
+            transform = torchvision.transforms.Compose(
+                [xrv.datasets.XRayCenterCrop(), xrv.datasets.XRayResizer(224)]
+            )
+            arr = transform(arr)
+
             t0 = time.perf_counter()
-            tensor_2d = preprocessed.tensor if preprocessed.tensor.ndim == 2 else np.mean(preprocessed.tensor, axis=-1)
-            img_scaled = (tensor_2d * 2048.0) - 1024.0
-            inp = torch.from_numpy(img_scaled).unsqueeze(0).unsqueeze(0).float().to(self._cxr_device)
+            inp = torch.from_numpy(arr).float().to(self._cxr_device)
+            inp = inp.unsqueeze(0)
             with torch.no_grad():
                 preds = self._cxr_model(inp)[0].detach().cpu().numpy()
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -381,7 +408,7 @@ class MedicalImagingModelRunner:
                 key=lambda x: x["raw_score"],
                 reverse=True,
             )
-            predictions = [p for p in all_scores if p["raw_score"] >= 0.5]
+            predictions = all_scores[:5]
             top_score = all_scores[0]["raw_score"] if all_scores else None
             return (
                 f"torchxrayvision:{checkpoint}",
@@ -396,6 +423,7 @@ class MedicalImagingModelRunner:
                     device=self._cxr_device,
                     inference_status="completed",
                     inference_duration_ms=elapsed_ms,
+                    load_duration_ms=self._cxr_load_ms,
                     model_labels=self._cxr_labels,
                 ),
             )

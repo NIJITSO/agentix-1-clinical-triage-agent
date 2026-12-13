@@ -47,6 +47,7 @@ CLINICAL_CONCEPTS: tuple[ConceptEntry, ...] = (
             r"\bdyspnea\b",
             r"\bbreathless(?:ness)?\b",
             r"\bmal [àa] respirer\b",
+            r"\bshort of breath\b",
             r"\bdifficult[ée]s? respiratoires?\b",
             r"\bessoufflement\b",
             r"\bdyspn[ée]e\b",
@@ -65,7 +66,7 @@ CLINICAL_CONCEPTS: tuple[ConceptEntry, ...] = (
         entity_type="SYMPTOM",
         system="SNOMED-CT",
         code="49727002",
-        patterns=(r"\bcough\b", r"\btoux\b"),
+        patterns=(r"\bcough\b", r"\btoux\b", r"\btousse(?:nt)?\b"),
     ),
     ConceptEntry(
         canonical="Dizziness",
@@ -317,6 +318,11 @@ TERMINOLOGY_VERSIONS: dict[str, str] = {
 NEGATION_CUES = (
     r"\bno\b",
     r"\bnot experiencing\b",
+    r"\b(?:is|are|was|were|am)\s+not\b",
+    r"\b(?:is|are|was|were)n't\b",
+    r"\b(?:did|do|does)\s+not\s+(?:have|had|experience|report)\b",
+    r"\b(?:has|have|had)\s+not\b",
+    r"\bfree of\b",
     r"\bnot having\b",
     r"\bdon't have\b",
     r"\bdo not have\b",
@@ -429,7 +435,17 @@ SEVERITY_CUES = (
     (r"\bmild\b|\bl[ée]ger(?:e)?\b", "mild"),
 )
 
-CONTRASTIVE_SPLIT = r"[.;\n]|\bbut\b|\bhowever\b|\balthough\b|\bmais\b|\bcependant\b|\btoutefois\b"
+CONTRASTIVE_SPLIT = (
+    r"[.;\n]"
+    r"|\bbut\b|\bhowever\b|\balthough\b|\bmais\b|\bcependant\b|\btoutefois\b"
+    # A new subject after a conjunction starts a new predicate: "pas de fièvre et je tousse"
+    r"|\b(?:and|et)\s+(?:i|he|she|they|we|you|je|j'|il|elle|nous|vous|ils|elles)\b"
+)
+
+# Negation cues that describe the complaint's severity, not its presence
+SEVERITY_OR_COURSE_AFTER_NEGATION = (
+    r"\b(?:severe|severity|relieved|relief|improved|improving|worse|worsened|radiating|radiates)\b"
+)
 
 
 def _clause_before(text_lower: str, match_start: int) -> str:
@@ -457,10 +473,17 @@ def _is_negated(text_lower: str, match_start: int, match_end: int) -> tuple[bool
 
     # Check direct negation in current clause (propagates across "or" / "and" / "ou" / "ni")
     if any(re.search(cue, before) for cue in NEGATION_CUES):
+        # Guard: "chest pain is not severe" / "not relieved" describes severity, not presence
+        if re.search(SEVERITY_OR_COURSE_AFTER_NEGATION, after):
+            return False, False
         return True, False
 
     # Post-verbal ruled-out only when not preceded by "cannot/can't"
     if re.search(r"\b(?:is|was)?\s*ruled out\b", after) and not re.search(r"\bcannot\b|\bcan't\b", after):
+        return True, False
+
+    # Post-nominal absence: "Chest pain is absent"
+    if re.search(r"\b(?:is|are|was|were)\s+absent\b", after):
         return True, False
 
     is_uncertain = any(re.search(cue, full_clause) for cue in UNCERTAINTY_CUES)

@@ -1,22 +1,30 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ArrowRight, BookOpen, ShieldAlert } from 'lucide-react';
+import { apiClient } from '../api/client';
+import { AgentDecisionTrace } from '../components/AgentDecisionTrace';
 import { AgentExecutionTrace } from '../components/AgentExecutionTrace';
 import { AlertPanel } from '../components/AlertPanel';
+import { FollowUpQuestionCard } from '../components/FollowUpQuestionCard';
 import { EmptyState } from '../components/ui/FeedbackStates';
 import { SafetyStatusBadge, ValidationStatusBadge } from '../components/ui/StatusBadge';
-import type { TriageEncounterResult } from '../types';
+import type { FollowUpAnswerPayload, TriageEncounterResult } from '../types';
 
 interface TriageResultsProps {
   encounter: TriageEncounterResult | null;
   onOpenReport: () => void;
   onGoToIntake: () => void;
+  onUpdated: (updated: TriageEncounterResult) => void;
 }
 
 export const TriageResults: React.FC<TriageResultsProps> = ({
   encounter,
   onOpenReport,
   onGoToIntake,
+  onUpdated,
 }) => {
+  const [answering, setAnswering] = useState(false);
+  const [answerError, setAnswerError] = useState<string | null>(null);
+
   if (!encounter) {
     return (
       <div className="stack-md">
@@ -39,10 +47,33 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
     );
   }
 
+  const handleAnswer = async (payload: FollowUpAnswerPayload) => {
+    setAnswering(true);
+    setAnswerError(null);
+    try {
+      const updated = await apiClient.answerFollowUp(encounter.encounter_id, {
+        ...payload,
+        answered_by: 'triage_nurse',
+      });
+      onUpdated(updated);
+    } catch (err) {
+      setAnswerError(err instanceof Error ? err.message : 'Failed to submit the answer');
+    } finally {
+      setAnswering(false);
+    }
+  };
+
   const report = encounter.triage_report;
   const riskTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_05');
   const vitalsTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_02');
   const ragTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_04');
+  const imageTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_03');
+  const imageFindings = Array.isArray(imageTrace?.output_summary?.candidate_findings)
+    ? (imageTrace.output_summary.candidate_findings as string[])
+    : [];
+  const imageModels = Array.isArray(imageTrace?.output_summary?.model_status)
+    ? (imageTrace.output_summary.model_status as Record<string, unknown>[])
+    : [];
 
   const riskScore =
     riskTrace?.output_summary && typeof riskTrace.output_summary.risk_score === 'number'
@@ -60,6 +91,18 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
     riskTrace?.output_summary && typeof riskTrace.output_summary.proposed_acuity_band === 'string'
       ? riskTrace.output_summary.proposed_acuity_band
       : report?.proposed_priority ?? 'requires_professional_assessment';
+
+  // Before the report exists (follow-up question pending) show the vitals tool output
+  const observations = report
+    ? report.clinical_observations
+    : Array.isArray(vitalsTrace?.output_summary?.abnormal_findings)
+      ? (vitalsTrace.output_summary.abnormal_findings as string[])
+      : [];
+  const missingItems = report
+    ? report.missing_information
+    : Array.isArray(vitalsTrace?.output_summary?.missing_measurements)
+      ? (vitalsTrace.output_summary.missing_measurements as string[])
+      : [];
 
   const criticalAlerts = Array.isArray(riskTrace?.output_summary?.critical_alerts)
     ? (riskTrace.output_summary.critical_alerts as string[])
@@ -94,7 +137,25 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
         errors={encounter.errors}
       />
 
-      {/* 3. Clinical Synthesis Grid */}
+      {/* 3. Agent Follow-Up Question */}
+      {encounter.pending_question && (
+        <FollowUpQuestionCard
+          question={encounter.pending_question}
+          submitting={answering}
+          error={answerError}
+          onSubmit={(vitalSigns) => void handleAnswer({ vital_signs: vitalSigns })}
+          onSkip={() => void handleAnswer({ skip: true })}
+        />
+      )}
+
+      {/* 4. Visible decision trace, verification result */}
+      <AgentDecisionTrace
+        decisions={encounter.decision_trace ?? []}
+        verification={encounter.verification}
+        agentMode={encounter.agent_mode}
+      />
+
+      {/* 5. Clinical Synthesis Grid */}
       <div className="grid-asymmetric">
         <div className="stack-md">
           {/* Vital-Sign Interpretation & Missing/Conflicting Data */}
@@ -110,9 +171,9 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
             <div className="panel-body stack-md">
               <div>
                 <h3 className="section-heading">Abnormal Physiological Findings</h3>
-                {report && report.clinical_observations.length > 0 ? (
+                {observations.length > 0 ? (
                   <div className="tag-list">
-                    {report.clinical_observations.map((obs, idx) => (
+                    {observations.map((obs, idx) => (
                       <span key={idx} className="tag-item mono">
                         {obs}
                       </span>
@@ -128,9 +189,9 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
               <div className="grid-2">
                 <div>
                   <h3 className="section-heading">Missing / Unavailable Data</h3>
-                  {report && report.missing_information.length > 0 ? (
+                  {missingItems.length > 0 ? (
                     <div className="tag-list">
-                      {report.missing_information.map((m, idx) => (
+                      {missingItems.map((m, idx) => (
                         <span key={idx} className="status-badge warning">
                           {m}
                         </span>
@@ -245,7 +306,52 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
         </section>
       </div>
 
-      {/* 4. Observable Agent Execution Trace */}
+      {/* 6. Imaging findings (TOOL_03) */}
+      {(imageTrace || (report && report.image_findings_summary.length > 0)) && (
+        <section className="panel" aria-labelledby="imaging-findings-heading">
+          <div className="panel-header">
+            <h2 id="imaging-findings-heading" className="panel-title">
+              Imaging Findings (TOOL_03)
+            </h2>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              PRETRAINED DENSE NET-121 · ADVISORY
+            </span>
+          </div>
+          <div className="panel-body stack-md">
+            {imageModels.length > 0 && (
+              <div className="mono tabular" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                {imageModels.map((m, idx) => (
+                  <div key={idx}>
+                    {String(m.pipeline ?? 'image')} · {String(m.inference_status ?? 'unknown')}
+                    {m.model_loaded ? ` · ${String(m.device ?? 'cpu')}` : ''}
+                    {typeof m.inference_duration_ms === 'number'
+                      ? ` · ${Math.round(m.inference_duration_ms as number)} ms`
+                      : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+            {imageFindings.length > 0 ? (
+              <div className="tag-list">
+                {imageFindings.map((finding, idx) => (
+                  <span key={idx} className="status-badge warning">
+                    {finding}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                No candidate finding above the model threshold. This does not rule out disease.
+              </div>
+            )}
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              Raw model scores are not calibrated probabilities. A radiologist must review the image.
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 7. Observable Agent Execution Trace */}
       <AgentExecutionTrace
         executionPlan={encounter.execution_plan}
         toolTrace={encounter.tool_trace}

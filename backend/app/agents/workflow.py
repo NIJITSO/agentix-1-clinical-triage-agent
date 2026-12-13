@@ -1,12 +1,31 @@
-"""LangGraph conditional workflow for EmergencyTriageAgent."""
+"""LangGraph workflow for EmergencyTriageAgent.
 
+Design:
+- Deterministic safety runs outside the agent: vital-sign analysis, red-flag
+  rules, escalation and clinician approval always run.
+- The orchestrator sees clinical observations (not flags) and chooses:
+  run a tool, repeat the protocol search with a better query, ask one
+  follow-up question, or generate the report.
+- The report is verified against input, tool results and protocols before
+  the clinician sees it.
+"""
+
+import asyncio
+import json
+import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.agents.agent_observations import (
+    build_agent_options,
+    build_triage_observations,
+    parse_follow_up_answer,
+)
 from app.agents.agent_prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from app.agents.agent_state import TriageState
 from app.config import settings
@@ -14,6 +33,7 @@ from app.models.triage import SafetyStatus, ToolExecutionRecord, ValidationStatu
 from app.safety.audit import audit_sink
 from app.safety.clinical_guardrails import evaluate_clinical_guardrails
 from app.safety.data_validation import detect_clinical_contradictions
+from app.safety.report_verifier import verify_report
 from app.services.llm_service import llm_service
 from app.tools.escalation_tool import EscalationInput, run_clinical_escalation
 from app.tools.medical_image_tool import MedicalImageInput, run_medical_image_analyzer
@@ -24,57 +44,53 @@ from app.tools.report_generator_tool import ReportGeneratorInput, run_report_gen
 from app.tools.risk_assessment_tool import RiskAssessmentInput, run_risk_assessment
 from app.tools.vital_signs_tool import VitalSignsAnalyzerInput, run_vital_signs_analyzer
 
+MAX_VERIFICATION_ATTEMPTS = 2
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _symptoms(state: TriageState) -> list[str]:
+    return list(
+        dict.fromkeys(
+            (state.get("extracted_nlp") or {}).get("symptoms", [])
+            + (state.get("reported_symptoms") or [])
+        )
+    )
+
+
+def _resolve_image_path(raw_path: str) -> Path | None:
+    """Resolve an image reference inside the upload folder only."""
+    raw = (raw_path or "").strip()
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = settings.upload_dir / candidate
+    try:
+        resolved = candidate.resolve()
+        root = settings.upload_dir.resolve()
+    except OSError:
+        return None
+    if resolved != root and root not in resolved.parents:
+        return None
+    return resolved if resolved.is_file() else None
+
+
 def _available_tools_for_state(state: TriageState) -> list[str]:
-    """Compute which tools are eligible given current state (prevents duplicate calls & unnecessary work)."""
-    tools: list[str] = []
-
-    has_text = bool(
-        (state.get("raw_patient_description") or "").strip()
-        or (state.get("raw_clinical_notes") or "").strip()
-        or (state.get("raw_medical_history") or "").strip()
-        or state.get("reported_symptoms")
-    )
-    if has_text and state.get("extracted_nlp") is None:
-        tools.append("medical_nlp_extractor")
-
-    vitals = state.get("raw_vital_signs") or {}
-    has_any_vital_field = len(vitals) > 0
-    if has_any_vital_field and state.get("vital_signs_analysis") is None:
-        tools.append("vital_signs_analyzer")
-
-    has_clinical_context = bool(
-        state.get("extracted_nlp")
-        or state.get("vital_signs_analysis")
-        or state.get("reported_symptoms")
-    )
-    if has_clinical_context and state.get("retrieved_protocols") is None:
-        tools.append("medical_knowledge_retrieval")
-
-    if has_clinical_context and state.get("risk_assessment") is None:
-        tools.append("clinical_risk_assessment")
-
-    # Optional imaging: never delay critical escalation; only run if image provided and enabled
-    if (
-        settings.enable_optional_imaging_tool
-        and state.get("image_references")
-        and state.get("image_analysis") is None
-        and not state.get("escalation_triggered")
-    ):
-        tools.append("medical_image_analyzer")
-
-    if not tools or state.get("iteration_count", 0) >= state.get("max_iterations", 12):
+    """Tools the orchestrator may pick right now (safety tools are never listed)."""
+    observations = build_triage_observations(state)
+    tools = list(build_agent_options(state, observations)["tools"])
+    if state.get("raw_vital_signs"):
+        tools.insert(0, "vital_signs_analyzer")
+    if not tools:
         tools.append("triage_report_generator")
-
     return tools
 
 
 async def intake_node(state: TriageState) -> dict[str, Any]:
-    """Step 1: Initialize encounter and optionally read prior patient record (TOOL_06)."""
+    """Step 1: Initialize encounter and read prior patient record (TOOL_06)."""
     started = _utc_now()
     audit_sink.record(
         encounter_id=state["encounter_id"],
@@ -82,7 +98,7 @@ async def intake_node(state: TriageState) -> dict[str, Any]:
         actor_id=state.get("submitted_by_role", "triage_nurse"),
         actor_role=state.get("submitted_by_role", "triage_nurse"),
         event_type="ENCOUNTER_INTAKE_STARTED",
-        details={"source": state.get("source", "patient_intake_form")},
+        details={"source": state.get("source", "patient_intake_form"), "agent_mode": state.get("agent_mode", "agent")},
     )
 
     record_result: dict[str, Any] = {}
@@ -123,48 +139,247 @@ async def intake_node(state: TriageState) -> dict[str, Any]:
     }
 
 
-async def orchestrator_node(state: TriageState) -> dict[str, Any]:
-    """Bounded LLM/planner orchestrator that picks the next specialized tool."""
-    iteration = state.get("iteration_count", 0) + 1
-    eligible = _available_tools_for_state(state)
+async def safety_gate_node(state: TriageState) -> dict[str, Any]:
+    """Step 2: Mandatory deterministic safety. Runs whatever the agent decides.
 
-    if iteration >= state.get("max_iterations", 12):
+    TOOL_02 (vital-sign analysis) always runs here, then the red-flag rules,
+    then TOOL_08 escalation when a rule triggers.
+    """
+    started = _utc_now()
+    raw_vitals = dict(state.get("raw_vital_signs") or {})
+    if raw_vitals.get("age") is None and state.get("age") is not None:
+        raw_vitals["age"] = state["age"]
+
+    allowed_fields = VitalSignsAnalyzerInput.model_fields
+    analyzer_input = {k: v for k, v in raw_vitals.items() if k in allowed_fields}
+    fingerprint = json.dumps(analyzer_input, sort_keys=True, default=str)
+
+    updates: dict[str, Any] = {}
+    new_trace: list[ToolExecutionRecord] = []
+
+    vitals_analysis = state.get("vital_signs_analysis")
+    if vitals_analysis is None or fingerprint != state.get("vitals_fingerprint"):
+        try:
+            out = run_vital_signs_analyzer(VitalSignsAnalyzerInput(**analyzer_input))
+            vitals_analysis = out.model_dump()
+            completed = _utc_now()
+
+            nlp_negated = (state.get("extracted_nlp") or {}).get("negated_symptoms", [])
+            nlp_reported = (state.get("extracted_nlp") or {}).get("symptoms", [])
+            conflicts = detect_clinical_contradictions(
+                reported_symptoms=nlp_reported,
+                negated_symptoms=nlp_negated,
+                vital_abnormalities=out.abnormal_findings,
+            )
+
+            updates["vital_signs_analysis"] = vitals_analysis
+            updates["vitals_fingerprint"] = fingerprint
+            updates["missing_information"] = out.missing_measurements
+            known_conflicts = list(state.get("conflicting_findings") or [])
+            updates["conflicting_findings"] = [c for c in conflicts if c not in known_conflicts]
+            known_warnings = list(state.get("warning_signs") or [])
+            updates["warning_signs"] = [w for w in out.safety_alerts if w not in known_warnings]
+
+            new_trace.append(
+                ToolExecutionRecord(
+                    tool_id="TOOL_02",
+                    tool_name="Vital Signs Analyzer (mandatory safety step)",
+                    status="success" if out.analysis_status != "failed" else "failed",
+                    started_at=started,
+                    completed_at=completed,
+                    input_summary={k: v for k, v in analyzer_input.items() if v is not None},
+                    output_summary={
+                        "validated_measurements": out.validated_measurements,
+                        "abnormal_findings": out.abnormal_findings,
+                        "missing_measurements": out.missing_measurements,
+                        "invalid_measurements": out.invalid_measurements,
+                        "unit_conversions": out.unit_conversions,
+                        "age_group": out.age_group,
+                        "news2_applicable": out.news2_applicable,
+                        "news2_score": out.news2_score,
+                        "news2_risk_band": out.news2_risk_band,
+                        "trend_findings": out.trend_findings,
+                    },
+                )
+            )
+        except Exception as exc:
+            err = f"TOOL_02 Vital Signs Analyzer failed: {exc}"
+            updates["errors"] = [err]
+            updates["vital_signs_analysis"] = {
+                "analysis_status": "failed",
+                "validated_measurements": {},
+                "missing_measurements": [],
+                "abnormal_findings": [],
+                "safety_alerts": [],
+            }
+            vitals_analysis = updates["vital_signs_analysis"]
+
+    eval_result = evaluate_clinical_guardrails(
+        symptoms=_symptoms(state),
+        warning_signs=list(state.get("warning_signs") or []),
+        vital_signs=raw_vitals,
+        vital_analysis=vitals_analysis,
+        age=state.get("age"),
+    )
+
+    current_status = state.get("safety_status", SafetyStatus.ROUTINE)
+    new_status = eval_result.safety_status
+    if current_status == SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED:
+        new_status = SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED
+    updates["safety_status"] = new_status
+
+    if eval_result.should_escalate and not state.get("escalation_triggered", False):
+        try:
+            escalation = run_clinical_escalation(
+                EscalationInput(
+                    patient_id=state["patient_id"],
+                    encounter_id=state["encounter_id"],
+                    alert_type=eval_result.alert_type or "URGENT_CLINICAL_WARNING",
+                    severity="CRITICAL",
+                    evidence=eval_result.evidence,
+                    recipient_role="authorized_clinical_staff",
+                )
+            )
+            completed = _utc_now()
+            updates["escalation_triggered"] = True
+            updates["safety_status"] = SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED
+            updates["escalation_records"] = [escalation.model_dump(mode="json")]
+            updates["execution_plan"] = [
+                f"SAFETY (outside agent): {', '.join(eval_result.triggered_rules)} -> "
+                f"alert {escalation.alert_id} ({escalation.alert_type}) dispatched"
+            ]
+            new_trace.append(
+                ToolExecutionRecord(
+                    tool_id="TOOL_08",
+                    tool_name="Clinical Escalation and Notification Tool",
+                    status="success",
+                    started_at=started,
+                    completed_at=completed,
+                    input_summary={"alert_type": escalation.alert_type, "evidence": escalation.evidence},
+                    output_summary={"alert_id": escalation.alert_id, "notification_status": escalation.notification_status},
+                )
+            )
+        except Exception as exc:
+            updates["errors"] = list(updates.get("errors") or []) + [f"TOOL_08 escalation failed: {exc}"]
+
+    if new_trace:
+        updates["tool_trace"] = new_trace
+    return updates
+
+
+async def orchestrator_node(state: TriageState) -> dict[str, Any]:
+    """Step 3: Observe the findings and choose the next action."""
+    iteration = state.get("iteration_count", 0) + 1
+    observations = build_triage_observations(state)
+    options = build_agent_options(state, observations)
+
+    if iteration > state.get("max_iterations", 12):
         return {
-            "next_action": "triage_report_generator",
+            "next_action": "report",
             "iteration_count": iteration,
+            "observations": observations,
+            "decision_trace": [
+                {
+                    "step": iteration,
+                    "stage": "orchestrator",
+                    "mode": "guard",
+                    "observed": observations,
+                    "considered": ["generate_report"],
+                    "chose": "generate_report",
+                    "rationale": "Maximum step count reached. The report is generated and clinician approval still applies.",
+                }
+            ],
             "execution_plan": [f"step {iteration}: max iterations reached -> generate report"],
         }
 
-    # Summarize state concisely without exposing raw PII beyond encounter context
-    summary = {
-        "has_nlp": state.get("extracted_nlp") is not None,
-        "has_vitals_analysis": state.get("vital_signs_analysis") is not None,
-        "has_protocols": state.get("retrieved_protocols") is not None,
-        "has_risk_assessment": state.get("risk_assessment") is not None,
-        "has_images": bool(state.get("image_references")),
-        "escalation_triggered": state.get("escalation_triggered", False),
-        "errors_count": len(state.get("errors") or []),
+    if state.get("agent_mode") == "baseline":
+        step = _baseline_step(options)
+    else:
+        step = await llm_service.decide_next_step(
+            system_prompt=ORCHESTRATOR_SYSTEM_PROMPT,
+            observations=observations,
+            options=options,
+        )
+
+    action = step["action"]
+    if action == "run_tool":
+        next_action = step.get("tool") or "report"
+        chose = f"run_tool: {next_action}"
+    elif action == "ask_question":
+        next_action = "ask_follow_up"
+        chose = f"ask_question: {(step.get('question') or {}).get('id')}"
+    elif action == "repeat_search":
+        next_action = "rag"
+        chose = "repeat_search"
+    else:
+        next_action = "report"
+        chose = "generate_report"
+
+    updates: dict[str, Any] = {
+        "next_action": next_action,
+        "iteration_count": iteration,
+        "observations": observations,
+        "decision_trace": [
+            {
+                "step": iteration,
+                "stage": "orchestrator",
+                "mode": step.get("mode", "unknown"),
+                "observed": {
+                    "symptoms": observations.get("symptoms"),
+                    "available_measurements": observations.get("available_measurements"),
+                    "missing_measurements": observations.get("missing_measurements"),
+                    "abnormal_observations": observations.get("abnormal_observations"),
+                    "contradictions": observations.get("contradictions"),
+                    "available_images": observations.get("available_images"),
+                    "image_findings": observations.get("image_findings"),
+                    "protocols": observations.get("protocol_titles"),
+                    "safety_status": observations.get("safety_status"),
+                    "questions_answered": observations.get("questions_answered"),
+                },
+                "considered": list(options.get("actions") or [])
+                + list(options.get("tools") or [])
+                + [q["id"] for q in options.get("questions") or []],
+                "chose": chose,
+                "rationale": step.get("rationale", ""),
+            }
+        ],
+        "execution_plan": [f"step {iteration} ({step.get('mode', 'agent')}): {chose} — {step.get('rationale', '')}"],
     }
 
-    decision = await llm_service.decide_next_action(
-        system_prompt=ORCHESTRATOR_SYSTEM_PROMPT,
-        state_summary=summary,
-        available_tools=eligible,
-    )
-    chosen = decision["next_tool"]
-    rationale = decision.get("rationale", "")
+    if action == "ask_question":
+        updates["pending_question"] = step.get("question")
+        updates["questions_asked"] = int(state.get("questions_asked", 0) or 0) + 1
+    if action == "repeat_search":
+        updates["rag_query_override"] = step.get("query")
+    return updates
 
+
+def _baseline_step(options: dict[str, Any]) -> dict[str, Any]:
+    """Fixed pipeline kept as baseline and fallback. No questions, no re-search."""
+    tools = options.get("tools") or []
+    for name in ("medical_nlp_extractor", "medical_knowledge_retrieval", "clinical_risk_assessment"):
+        if name in tools:
+            return {
+                "action": "run_tool",
+                "tool": name,
+                "query": options.get("default_query"),
+                "question": None,
+                "rationale": f"Baseline pipeline runs '{name}' in fixed order.",
+                "mode": "baseline_pipeline",
+            }
     return {
-        "next_action": chosen,
-        "iteration_count": iteration,
-        "execution_plan": [f"step {iteration} ({decision.get('mode', 'planner')}): {chosen} — {rationale}"],
+        "action": "generate_report",
+        "tool": None,
+        "query": None,
+        "question": None,
+        "rationale": "Baseline pipeline runs the fixed sequence and stops.",
+        "mode": "baseline_pipeline",
     }
 
 
 async def nlp_node(state: TriageState) -> dict[str, Any]:
-    """Step 2: Execute TOOL_01 Medical NLP Extractor."""
+    """Execute TOOL_01 Medical NLP Extractor."""
     started = _utc_now()
-    # Combine narrative description with explicit reported_symptoms list if present
     desc = state.get("raw_patient_description") or ""
     if state.get("reported_symptoms"):
         joined = ", ".join(state["reported_symptoms"])
@@ -178,7 +393,6 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
                 medical_history=state.get("raw_medical_history"),
             )
         )
-        # Preserve explicitly submitted reported symptoms alongside extracted symptoms
         merged_symptoms = list(dict.fromkeys((state.get("reported_symptoms") or []) + out.symptoms))
         out_dict = out.model_dump()
         out_dict["symptoms"] = merged_symptoms
@@ -196,9 +410,9 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
                     input_summary={"has_description": bool(desc), "has_notes": bool(state.get("raw_clinical_notes"))},
                     output_summary={
                         "symptoms": merged_symptoms,
+                        "negated_symptoms": out.negated_symptoms,
                         "warning_signs": out.warning_signs,
                         "terminology_codes": out.terminology_codes,
-                        "normalized_entities_count": len(out.normalized_entities),
                         "confidence": out.confidence,
                         "requires_human_review": out.requires_human_review,
                         "review_reasons": out.review_reasons,
@@ -228,151 +442,12 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
         }
 
 
-async def vitals_node(state: TriageState) -> dict[str, Any]:
-    """Step 3: Execute TOOL_02 Vital Signs Analyzer."""
-    started = _utc_now()
-    raw_vitals = dict(state.get("raw_vital_signs") or {})
-    if "age" not in raw_vitals or raw_vitals["age"] is None:
-        raw_vitals["age"] = state.get("age")
-
-    try:
-        out = run_vital_signs_analyzer(VitalSignsAnalyzerInput(**raw_vitals))
-        out_dict = out.model_dump()
-        completed = _utc_now()
-
-        # Cross-check NLP negations vs vital abnormalities
-        nlp_negated = (state.get("extracted_nlp") or {}).get("negated_symptoms", [])
-        nlp_reported = (state.get("extracted_nlp") or {}).get("symptoms", [])
-        conflicts = detect_clinical_contradictions(
-            reported_symptoms=nlp_reported,
-            negated_symptoms=nlp_negated,
-            vital_abnormalities=out.abnormal_findings,
-        )
-
-        return {
-            "vital_signs_analysis": out_dict,
-            "missing_information": out.missing_measurements,
-            "warning_signs": out.safety_alerts,
-            "conflicting_findings": conflicts,
-            "tool_trace": [
-                ToolExecutionRecord(
-                    tool_id="TOOL_02",
-                    tool_name="Vital Signs Analyzer",
-                    status="success" if out.analysis_status != "failed" else "failed",
-                    started_at=started,
-                    completed_at=completed,
-                    input_summary=raw_vitals,
-                    output_summary={
-                        "abnormal_findings": out.abnormal_findings,
-                        "missing_measurements": out.missing_measurements,
-                        "invalid_measurements": out.invalid_measurements,
-                        "validation_warnings": out.validation_warnings,
-                        "unit_conversions": out.unit_conversions,
-                        "age_group": out.age_group,
-                        "threshold_source_version": out.threshold_source_version,
-                        "requires_obstetric_review": out.requires_obstetric_review,
-                        "news2_applicable": out.news2_applicable,
-                        "news2_score": out.news2_score,
-                        "news2_risk_band": out.news2_risk_band,
-                        "news2_component_scores": out.news2_component_scores,
-                        "trend_findings": out.trend_findings,
-                    },
-                )
-            ],
-        }
-    except Exception as exc:
-        completed = _utc_now()
-        err = f"TOOL_02 Vital Signs Analyzer failed: {exc}"
-        return {
-            "vital_signs_analysis": {"analysis_status": "failed", "missing_measurements": [], "abnormal_findings": []},
-            "errors": [err],
-            "tool_trace": [
-                ToolExecutionRecord(
-                    tool_id="TOOL_02",
-                    tool_name="Vital Signs Analyzer",
-                    status="failed",
-                    started_at=started,
-                    completed_at=completed,
-                    input_summary=raw_vitals,
-                    output_summary={},
-                    error_message=err,
-                )
-            ],
-        }
-
-
-async def image_node(state: TriageState) -> dict[str, Any]:
-    """Step 4: Execute optional TOOL_03 Medical Image Analyzer."""
-    started = _utc_now()
-    refs = state.get("image_references") or []
-    if not refs:
-        return {"image_analysis": {"analysis_status": "skipped", "limitations": ["No images provided."]}}
-
-    first_ref = refs[0]
-    try:
-        out = run_medical_image_analyzer(
-            MedicalImageInput(
-                image_path=first_ref.get("image_path", ""),
-                image_type=first_ref.get("image_type", "X-ray"),
-                clinical_context=first_ref.get("clinical_context"),
-            )
-        )
-        completed = _utc_now()
-        return {
-            "image_analysis": out.model_dump(),
-            "tool_trace": [
-                ToolExecutionRecord(
-                    tool_id="TOOL_03",
-                    tool_name="Medical Image Analyzer",
-                    status="skipped" if out.analysis_status == "skipped" else ("failed" if out.analysis_status == "failed" else "success"),
-                    started_at=started,
-                    completed_at=completed,
-                    input_summary=first_ref,
-                    output_summary={
-                        "analysis_status": out.analysis_status,
-                        "selected_pipeline": out.selected_pipeline,
-                        "model_backend": out.model_backend,
-                        "model_status": out.model_status.model_dump(),
-                        "preprocessing_summary": out.preprocessing_summary,
-                        "dicom_metadata": out.dicom_metadata,
-                        "requires_radiologist_review": out.requires_radiologist_review,
-                        "limitations": out.limitations,
-                    },
-                )
-            ],
-        }
-    except Exception as exc:
-        completed = _utc_now()
-        err = f"TOOL_03 Medical Image Analyzer failed: {exc}"
-        return {
-            "image_analysis": {"analysis_status": "failed", "limitations": [err]},
-            "errors": [err],
-            "tool_trace": [
-                ToolExecutionRecord(
-                    tool_id="TOOL_03",
-                    tool_name="Medical Image Analyzer",
-                    status="failed",
-                    started_at=started,
-                    completed_at=completed,
-                    input_summary=first_ref,
-                    output_summary={},
-                    error_message=err,
-                )
-            ],
-        }
-
-
 async def rag_node(state: TriageState) -> dict[str, Any]:
-    """Step 5: Execute TOOL_04 Medical Knowledge Retrieval."""
+    """Execute TOOL_04 Medical Knowledge Retrieval, with an optional refined query."""
     started = _utc_now()
-    symptoms = list(
-        dict.fromkeys(
-            (state.get("extracted_nlp") or {}).get("symptoms", [])
-            + (state.get("reported_symptoms") or [])
-        )
-    )
+    symptoms = _symptoms(state)
     observations = list((state.get("vital_signs_analysis") or {}).get("abnormal_findings", []))
-    question = (
+    question = state.get("rag_query_override") or (
         f"Emergency triage protocol for {', '.join(symptoms)}"
         if symptoms
         else "General emergency triage assessment protocol"
@@ -387,8 +462,22 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
             )
         )
         completed = _utc_now()
+        previous = (state.get("retrieved_protocols") or {}).get("protocol_references", [])
+        merged_refs = list(dict.fromkeys(previous + out.protocol_references))
+        merged_passages = list(
+            dict.fromkeys(
+                ((state.get("retrieved_protocols") or {}).get("relevant_passages", []))
+                + out.relevant_passages
+            )
+        )
+        payload = out.model_dump()
+        payload["protocol_references"] = merged_refs
+        payload["relevant_passages"] = merged_passages
+
         return {
-            "retrieved_protocols": out.model_dump(),
+            "retrieved_protocols": payload,
+            "rag_query_override": None,
+            "rag_search_count": int(state.get("rag_search_count", 0) or 0) + 1,
             "tool_trace": [
                 ToolExecutionRecord(
                     tool_id="TOOL_04",
@@ -401,6 +490,7 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
                         "protocol_references": out.protocol_references,
                         "confidence": out.retrieval_confidence,
                         "retrieval_method": out.retrieval_method,
+                        "search_number": int(state.get("rag_search_count", 0) or 0) + 1,
                     },
                 )
             ],
@@ -410,6 +500,7 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
         err = f"TOOL_04 Medical Knowledge Retrieval failed: {exc}"
         return {
             "retrieved_protocols": {"protocol_references": [], "relevant_passages": []},
+            "rag_search_count": int(state.get("rag_search_count", 0) or 0) + 1,
             "errors": [err],
             "tool_trace": [
                 ToolExecutionRecord(
@@ -427,14 +518,9 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
 
 
 async def risk_node(state: TriageState) -> dict[str, Any]:
-    """Step 6: Execute TOOL_05 Clinical Risk Assessment Engine."""
+    """Execute TOOL_05 Clinical Risk Assessment Engine."""
     started = _utc_now()
-    symptoms = list(
-        dict.fromkeys(
-            (state.get("extracted_nlp") or {}).get("symptoms", [])
-            + (state.get("reported_symptoms") or [])
-        )
-    )
+    symptoms = _symptoms(state)
     protocol_criteria = (state.get("retrieved_protocols") or {}).get("relevant_passages", [])
 
     try:
@@ -467,8 +553,7 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
                         "news2_score": out.news2_score,
                         "news2_risk_band": out.news2_risk_band,
                         "qsofa_score": out.qsofa_score,
-                        "risk_score": out.risk_score,
-                        "model_status": out.model_status,
+                        "insufficient_evidence_flags": out.insufficient_evidence_flags,
                     },
                 )
             ],
@@ -494,94 +579,165 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
         }
 
 
-async def safety_gate_node(state: TriageState) -> dict[str, Any]:
-    """Step 7a: Deterministic clinical guardrails checked after every analytical tool."""
-    symptoms = list(
-        dict.fromkeys(
-            (state.get("extracted_nlp") or {}).get("symptoms", [])
-            + (state.get("reported_symptoms") or [])
-        )
-    )
-    eval_result = evaluate_clinical_guardrails(
-        symptoms=symptoms,
-        warning_signs=state.get("warning_signs") or [],
-        vital_signs=state.get("raw_vital_signs") or {},
-        vital_analysis=state.get("vital_signs_analysis"),
-        age=state.get("age"),
-    )
-
-    # Preserve urgent status once triggered
-    current_status = state.get("safety_status", SafetyStatus.ROUTINE)
-    new_status = eval_result.safety_status
-    if current_status == SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED:
-        new_status = SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED
-
-    return {
-        "safety_status": new_status,
-        "next_action": (
-            "escalate"
-            if (eval_result.should_escalate and not state.get("escalation_triggered", False))
-            else "continue"
-        ),
-    }
-
-
-async def escalation_node(state: TriageState) -> dict[str, Any]:
-    """Step 7b: Immediate deterministic escalation via TOOL_08."""
+async def image_node(state: TriageState) -> dict[str, Any]:
+    """Execute TOOL_03 Medical Image Analyzer on the attached images."""
     started = _utc_now()
-    symptoms = list(
-        dict.fromkeys(
-            (state.get("extracted_nlp") or {}).get("symptoms", [])
-            + (state.get("reported_symptoms") or [])
-        )
-    )
-    eval_result = evaluate_clinical_guardrails(
-        symptoms=symptoms,
-        warning_signs=state.get("warning_signs") or [],
-        vital_signs=state.get("raw_vital_signs") or {},
-        vital_analysis=state.get("vital_signs_analysis"),
-        age=state.get("age"),
-    )
+    refs = list(state.get("image_references") or [])[: settings.max_images_per_encounter]
+    results: list[dict[str, Any]] = []
+    findings: list[str] = []
+    limitations: list[str] = []
+    model_summaries: list[dict[str, Any]] = []
+    errors: list[str] = []
 
-    out = run_clinical_escalation(
-        EscalationInput(
-            patient_id=state["patient_id"],
-            encounter_id=state["encounter_id"],
-            alert_type=eval_result.alert_type or "URGENT_CLINICAL_WARNING",
-            severity="CRITICAL",
-            evidence=eval_result.evidence,
-            recipient_role="authorized_clinical_staff",
-        )
-    )
+    for ref in refs:
+        resolved = _resolve_image_path(str(ref.get("image_path") or ""))
+        if resolved is None:
+            errors.append(
+                f"TOOL_03 skipped image '{Path(str(ref.get('image_path') or '')).name}': "
+                "file not found in the upload folder."
+            )
+            continue
+        try:
+            out = await asyncio.to_thread(
+                run_medical_image_analyzer,
+                MedicalImageInput(
+                    image_path=str(resolved),
+                    image_type=ref.get("image_type", "X-ray"),
+                    clinical_context=ref.get("clinical_context"),
+                ),
+            )
+            results.append(out.model_dump(mode="json"))
+            findings.extend(out.candidate_findings)
+            limitations.extend(out.limitations)
+            model_summaries.append(
+                {
+                    "image_type": out.image_type,
+                    "pipeline": out.selected_pipeline,
+                    "inference_status": out.model_status.inference_status,
+                    "model_identifier": out.model_status.model_identifier,
+                    "model_loaded": out.model_status.model_loaded,
+                    "device": out.model_status.device,
+                    "inference_duration_ms": out.model_status.inference_duration_ms,
+                    "load_duration_ms": out.model_status.load_duration_ms,
+                    "analysis_status": out.analysis_status,
+                }
+            )
+        except Exception as exc:
+            errors.append(f"TOOL_03 Medical Image Analyzer failed: {exc}")
+
+    findings = list(dict.fromkeys(findings))
+    limitations = list(dict.fromkeys(limitations))
     completed = _utc_now()
-    return {
-        "escalation_triggered": True,
-        "safety_status": SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED,
-        "escalation_records": [out.model_dump(mode="json")],
-        "execution_plan": [f"ESCALATION: immediate alert {out.alert_id} ({out.alert_type}) dispatched"],
+    ran = bool(results)
+
+    updates: dict[str, Any] = {
+        "image_analysis": {
+            "images": results,
+            "candidate_findings": findings,
+            "limitations": limitations,
+            "model_status": model_summaries,
+        },
         "tool_trace": [
             ToolExecutionRecord(
-                tool_id="TOOL_08",
-                tool_name="Clinical Escalation and Notification Tool",
-                status="success",
+                tool_id="TOOL_03",
+                tool_name="Medical Image Analyzer",
+                status="success" if ran else "failed",
                 started_at=started,
                 completed_at=completed,
-                input_summary={"alert_type": out.alert_type, "evidence": out.evidence},
-                output_summary={"alert_id": out.alert_id, "notification_status": out.notification_status},
+                input_summary={
+                    "image_count": len(refs),
+                    "image_types": [r.get("image_type") for r in refs],
+                },
+                output_summary={
+                    "candidate_findings": findings,
+                    "model_status": model_summaries,
+                    "limitations": limitations,
+                },
+                error_message="; ".join(errors) if errors else None,
             )
+        ],
+    }
+    if errors:
+        updates["errors"] = errors
+    return updates
+
+
+async def follow_up_question_node(state: TriageState) -> dict[str, Any]:
+    """Ask one follow-up question, wait for the answer, then return to safety."""
+    question = dict(state.get("pending_question") or {})
+    if not question:
+        return {"execution_plan": ["follow-up: no pending question"]}
+
+    answer = interrupt(
+        {
+            "type": "follow_up_question",
+            "encounter_id": state["encounter_id"],
+            "patient_id": state["patient_id"],
+            "question": question,
+            "available_actions": ["answer_question", "skip_question"],
+        }
+    )
+
+    skip = bool(answer.get("skip")) or str(answer.get("action") or "").lower() == "skip_question"
+    parsed = (
+        {}
+        if skip
+        else parse_follow_up_answer(
+            fields=question.get("fields") or [],
+            answer_text=answer.get("answer"),
+            supplied_vitals=answer.get("vital_signs"),
+        )
+    )
+
+    updated_vitals = dict(state.get("raw_vital_signs") or {})
+    updated_vitals.update(parsed)
+
+    record = {
+        "id": question.get("id"),
+        "question": question.get("question"),
+        "why": question.get("reason"),
+        "answer": answer.get("answer") or parsed or ("skipped" if skip else ""),
+        "parsed_vital_signs": parsed,
+        "skipped": skip,
+        "answered_by": answer.get("answered_by", "triage_nurse"),
+        "timestamp": _utc_now().isoformat(),
+    }
+
+    audit_sink.record(
+        encounter_id=state["encounter_id"],
+        patient_id=state["patient_id"],
+        actor_id=record["answered_by"],
+        actor_role="triage_nurse",
+        event_type="AGENT_FOLLOW_UP_ANSWERED" if not skip else "AGENT_FOLLOW_UP_SKIPPED",
+        details={"question_id": record["id"], "parsed_vital_signs": parsed},
+    )
+
+    return {
+        "raw_vital_signs": updated_vitals,
+        "pending_question": None,
+        "answered_questions": [record],
+        "vital_signs_analysis": None,
+        "vitals_fingerprint": None,
+        "risk_assessment": None,
+        "execution_plan": [
+            f"follow-up: {record['id']} "
+            + ("skipped by clinician" if skip else f"answered with {parsed or 'no parsed value'}")
         ],
     }
 
 
 async def report_node(state: TriageState) -> dict[str, Any]:
-    """Step 8: Generate explainable triage report via TOOL_07."""
+    """Execute TOOL_07 Triage Report Generator."""
     started = _utc_now()
     protocols = (state.get("retrieved_protocols") or {}).get("protocol_references", [])
 
-    # Ensure missing_information also catches missing vitals if VitalSignsAnalyzer wasn't run
+    unsupported = list((state.get("verification") or {}).get("unsupported") or [])
+    retry = bool(unsupported)
+
     missing_info = list(state.get("missing_information") or [])
     if state.get("vital_signs_analysis") is None:
         missing_info.append("Vital signs not provided")
+    missing_info = [item for item in missing_info if item not in unsupported]
 
     report = await run_report_generator(
         ReportGeneratorInput(
@@ -594,13 +750,17 @@ async def report_node(state: TriageState) -> dict[str, Any]:
             },
             extracted_symptoms=state.get("extracted_nlp") or {},
             vital_sign_analysis=state.get("vital_signs_analysis") or {},
-            image_findings=state.get("image_analysis") or {},
-            retrieved_protocols=protocols,
+            retrieved_protocols=[p for p in protocols if p not in unsupported],
+            image_findings={
+                "candidate_findings": (state.get("image_analysis") or {}).get("candidate_findings", []),
+                "limitations": (state.get("image_analysis") or {}).get("limitations", []),
+            },
             risk_assessment=state.get("risk_assessment") or {},
             missing_information=missing_info,
             conflicting_findings=state.get("conflicting_findings") or [],
             safety_status=state.get("safety_status", SafetyStatus.ROUTINE),
             tool_failures=state.get("errors") or [],
+            force_deterministic_explanation=retry,
         )
     )
     completed = _utc_now()
@@ -616,21 +776,54 @@ async def report_node(state: TriageState) -> dict[str, Any]:
                 status="success",
                 started_at=started,
                 completed_at=completed,
-                input_summary={"patient_id": state["patient_id"], "safety_status": report.safety_status.value},
+                input_summary={
+                    "patient_id": state["patient_id"],
+                    "safety_status": report.safety_status.value,
+                    "regeneration": retry,
+                },
                 output_summary={"report_id": report.report_id, "validation_status": report.validation_status.value},
             )
         ],
     }
 
 
+async def verify_node(state: TriageState) -> dict[str, Any]:
+    """Check every report statement against input, tool results and protocols."""
+    attempts = int(state.get("verification_attempts", 0) or 0) + 1
+    verdict = verify_report(report=state.get("triage_report") or {}, state=state)
+    verdict["attempt"] = attempts
+
+    updates: dict[str, Any] = {
+        "verification": verdict,
+        "verification_attempts": attempts,
+        "execution_plan": [
+            "verification: "
+            + (
+                f"{len(verdict['unsupported'])} unsupported statement(s) -> send back once"
+                if verdict["unsupported"] and attempts < MAX_VERIFICATION_ATTEMPTS
+                else f"{verdict['claims_checked']} statement(s) checked, "
+                f"{len(verdict['unsupported'])} unsupported"
+            )
+        ],
+    }
+    if verdict["unsupported"] and attempts >= MAX_VERIFICATION_ATTEMPTS:
+        updates["errors"] = [
+            f"Report verification: unsupported statement kept for clinician review: {claim}"
+            for claim in verdict["unsupported"]
+        ]
+    return updates
+
+
 async def human_validation_node(state: TriageState) -> dict[str, Any]:
-    """Step 9: Mandatory HITL interrupt pausing execution until clinician validates."""
+    """Mandatory HITL interrupt. Cannot be skipped by the agent."""
     decision: dict[str, Any] = interrupt(
         {
+            "type": "human_validation",
             "encounter_id": state["encounter_id"],
             "patient_id": state["patient_id"],
             "triage_report": state.get("triage_report"),
             "safety_status": state.get("safety_status", SafetyStatus.ROUTINE).value,
+            "verification": state.get("verification"),
             "available_actions": ["Approve", "Modify", "Reject", "Request_additional_information"],
         }
     )
@@ -646,7 +839,6 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
     )
 
     if action == "Request_additional_information":
-        # Merge clinician-supplied data and reset derived analyses for re-evaluation
         updated_vitals = dict(state.get("raw_vital_signs") or {})
         if decision.get("additional_vital_signs"):
             updated_vitals.update(decision["additional_vital_signs"])
@@ -659,8 +851,11 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
             "raw_vital_signs": updated_vitals,
             "raw_clinical_notes": combined_notes or None,
             "vital_signs_analysis": None,
+            "vitals_fingerprint": None,
             "risk_assessment": None,
             "triage_report": None,
+            "verification": None,
+            "verification_attempts": 0,
             "validation_status": ValidationStatus.ADDITIONAL_INFO_REQUESTED,
             "human_decision": decision,
             "execution_plan": ["HITL: clinician requested additional evaluation with updated inputs"],
@@ -687,7 +882,7 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
 
 
 async def documentation_node(state: TriageState) -> dict[str, Any]:
-    """Step 10: Persist validated encounter & audit record via TOOL_06."""
+    """Persist validated encounter and audit record via TOOL_06."""
     started = _utc_now()
     decision = state.get("human_decision") or {}
     trace_serialized = [t.model_dump(mode="json") for t in (state.get("tool_trace") or [])]
@@ -713,6 +908,10 @@ async def documentation_node(state: TriageState) -> dict[str, Any]:
                     "safety_status": state.get("safety_status", SafetyStatus.ROUTINE).value,
                     "validation_status": state.get("validation_status", ValidationStatus.PENDING_HUMAN_REVIEW).value,
                     "human_decision": decision,
+                    "agent_mode": state.get("agent_mode", "agent"),
+                    "decision_trace": state.get("decision_trace", []),
+                    "answered_questions": state.get("answered_questions", []),
+                    "verification": state.get("verification"),
                 },
             )
         )
@@ -751,31 +950,25 @@ async def documentation_node(state: TriageState) -> dict[str, Any]:
         }
 
 
-def route_from_orchestrator(
-    state: TriageState,
-) -> Literal[
-    "nlp_node",
-    "vitals_node",
-    "image_node",
-    "rag_node",
-    "risk_node",
-    "report_node",
-]:
+def route_from_orchestrator(state: TriageState) -> str:
     mapping = {
         "medical_nlp_extractor": "nlp_node",
-        "vital_signs_analyzer": "vitals_node",
-        "medical_image_analyzer": "image_node",
         "medical_knowledge_retrieval": "rag_node",
         "clinical_risk_assessment": "risk_node",
+        "medical_image_analyzer": "image_node",
+        "ask_follow_up": "follow_up_question_node",
+        "report": "report_node",
         "triage_report_generator": "report_node",
     }
     return mapping.get(state.get("next_action") or "", "report_node")
 
 
-def route_from_safety_gate(state: TriageState) -> Literal["escalation_node", "orchestrator_node"]:
-    if state.get("next_action") == "escalate":
-        return "escalation_node"
-    return "orchestrator_node"
+def route_from_verify(state: TriageState) -> Literal["report_node", "human_validation_node"]:
+    verdict = state.get("verification") or {}
+    attempts = int(state.get("verification_attempts", 0) or 0)
+    if verdict.get("unsupported") and attempts < MAX_VERIFICATION_ATTEMPTS:
+        return "report_node"
+    return "human_validation_node"
 
 
 def route_from_hitl(state: TriageState) -> Literal["orchestrator_node", "documentation_node"]:
@@ -789,55 +982,52 @@ def build_triage_graph(checkpointer: Any = None):
     graph = StateGraph(TriageState)
 
     graph.add_node("intake_node", intake_node)
+    graph.add_node("safety_gate_node", safety_gate_node)
     graph.add_node("orchestrator_node", orchestrator_node)
     graph.add_node("nlp_node", nlp_node)
-    graph.add_node("vitals_node", vitals_node)
-    graph.add_node("image_node", image_node)
     graph.add_node("rag_node", rag_node)
     graph.add_node("risk_node", risk_node)
-    graph.add_node("safety_gate_node", safety_gate_node)
-    graph.add_node("escalation_node", escalation_node)
+    graph.add_node("image_node", image_node)
+    graph.add_node("follow_up_question_node", follow_up_question_node)
     graph.add_node("report_node", report_node)
+    graph.add_node("verify_node", verify_node)
     graph.add_node("human_validation_node", human_validation_node)
     graph.add_node("documentation_node", documentation_node)
 
     graph.add_edge(START, "intake_node")
-    graph.add_edge("intake_node", "orchestrator_node")
+    graph.add_edge("intake_node", "safety_gate_node")
+    graph.add_edge("safety_gate_node", "orchestrator_node")
 
     graph.add_conditional_edges(
         "orchestrator_node",
         route_from_orchestrator,
         {
             "nlp_node": "nlp_node",
-            "vitals_node": "vitals_node",
-            "image_node": "image_node",
             "rag_node": "rag_node",
             "risk_node": "risk_node",
+            "image_node": "image_node",
+            "follow_up_question_node": "follow_up_question_node",
             "report_node": "report_node",
         },
     )
 
-    for tool_node in ("nlp_node", "vitals_node", "image_node", "rag_node", "risk_node"):
+    # Every analytical tool returns to the mandatory deterministic safety step
+    for tool_node in ("nlp_node", "rag_node", "risk_node", "image_node"):
         graph.add_edge(tool_node, "safety_gate_node")
 
-    graph.add_conditional_edges(
-        "safety_gate_node",
-        route_from_safety_gate,
-        {
-            "escalation_node": "escalation_node",
-            "orchestrator_node": "orchestrator_node",
-        },
-    )
-    graph.add_edge("escalation_node", "orchestrator_node")
+    # After an answer the vitals are re-analysed and the red flags re-checked
+    graph.add_edge("follow_up_question_node", "safety_gate_node")
 
-    graph.add_edge("report_node", "human_validation_node")
+    graph.add_edge("report_node", "verify_node")
+    graph.add_conditional_edges(
+        "verify_node",
+        route_from_verify,
+        {"report_node": "report_node", "human_validation_node": "human_validation_node"},
+    )
     graph.add_conditional_edges(
         "human_validation_node",
         route_from_hitl,
-        {
-            "orchestrator_node": "orchestrator_node",
-            "documentation_node": "documentation_node",
-        },
+        {"orchestrator_node": "orchestrator_node", "documentation_node": "documentation_node"},
     )
     graph.add_edge("documentation_node", END)
 

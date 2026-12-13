@@ -70,6 +70,62 @@ export interface ToolExecutionRecord {
   error_message?: string | null;
 }
 
+export interface FollowUpQuestion {
+  id: string;
+  priority?: number;
+  question: string;
+  fields: string[];
+  reason: string;
+}
+
+export interface AnsweredQuestion {
+  id: string;
+  question: string;
+  why?: string;
+  answer: string | Record<string, number>;
+  parsed_vital_signs?: Record<string, number>;
+  skipped: boolean;
+  answered_by: string;
+  timestamp: string;
+}
+
+export interface AgentObservation {
+  symptoms?: string[];
+  available_measurements?: Record<string, number>;
+  missing_measurements?: string[];
+  abnormal_observations?: string[];
+  contradictions?: string[];
+  protocols?: string[];
+  available_images?: { image_type: string; clinical_context?: string | null }[];
+  image_findings?: string[];
+  safety_status?: string;
+  questions_answered?: string[];
+}
+
+export interface AgentDecision {
+  step: number;
+  stage: string;
+  mode: string;
+  observed: AgentObservation;
+  considered: string[];
+  chose: string;
+  rationale: string;
+}
+
+export interface ReportVerification {
+  supported: boolean;
+  claims_checked: number;
+  unsupported: string[];
+  attempt: number;
+}
+
+export interface FollowUpAnswerPayload {
+  answer?: string;
+  vital_signs?: Record<string, number>;
+  skip?: boolean;
+  answered_by?: string;
+}
+
 export interface ClinicalTriageReport {
   report_id: string;
   patient_id: string;
@@ -108,6 +164,8 @@ export interface EscalationAlert {
 export interface TriageEncounterResult {
   encounter_id: string;
   patient_id: string;
+  agent_mode?: 'agent' | 'baseline';
+  status?: 'awaiting_follow_up' | 'awaiting_human_validation' | 'validated';
   safety_status: SafetyStatus;
   validation_status: ValidationStatus;
   escalation_triggered: boolean;
@@ -115,6 +173,11 @@ export interface TriageEncounterResult {
   execution_plan: string[];
   tool_trace: ToolExecutionRecord[];
   triage_report: ClinicalTriageReport | null;
+  observations?: AgentObservation | null;
+  decision_trace?: AgentDecision[];
+  pending_question?: FollowUpQuestion | null;
+  answered_questions?: AnsweredQuestion[];
+  verification?: ReportVerification | null;
   errors: string[];
   human_decision?: Record<string, unknown> | null;
   intake?: Record<string, unknown>;

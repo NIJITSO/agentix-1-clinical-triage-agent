@@ -25,6 +25,7 @@ class ReportGeneratorInput(BaseModel):
     conflicting_findings: list[str] = Field(default_factory=list)
     safety_status: SafetyStatus = SafetyStatus.ROUTINE
     tool_failures: list[str] = Field(default_factory=list)
+    force_deterministic_explanation: bool = False
 
 
 SUMMARY_TEMPLATE = Template(
@@ -73,15 +74,19 @@ async def run_report_generator(input_data: ReportGeneratorInput) -> ClinicalTria
         missing_text=", ".join(missing_info),
     ).strip()
 
-    explanation = await llm_service.synthesize_explanation(
-        verified_context={
-            "symptoms": symptoms,
-            "clinical_observations": observations,
-            "warning_signs": warning_signs,
-            "missing_information": missing_info,
-            "supporting_protocols": input_data.retrieved_protocols,
-            "safety_status": input_data.safety_status.value,
-        }
+    verified_context = {
+        "symptoms": symptoms,
+        "clinical_observations": observations,
+        "warning_signs": warning_signs,
+        "missing_information": missing_info,
+        "supporting_protocols": input_data.retrieved_protocols,
+        "safety_status": input_data.safety_status.value,
+    }
+    # A failed verification retry uses the template, which is built only from tool output
+    explanation = (
+        llm_service.deterministic_explanation(verified_context)
+        if input_data.force_deterministic_explanation
+        else await llm_service.synthesize_explanation(verified_context=verified_context)
     )
 
     proposed_priority = (
@@ -125,6 +130,7 @@ async def report_generator_tool(
     conflicting_findings: Optional[list[str]] = None,
     safety_status: SafetyStatus = SafetyStatus.ROUTINE,
     tool_failures: Optional[list[str]] = None,
+    force_deterministic_explanation: bool = False,
 ) -> dict:
     """Combine verified tool outputs into a structured, explainable triage report awaiting human approval."""
     report = await run_report_generator(
@@ -141,6 +147,7 @@ async def report_generator_tool(
             conflicting_findings=conflicting_findings or [],
             safety_status=safety_status,
             tool_failures=tool_failures or [],
+            force_deterministic_explanation=force_deterministic_explanation,
         )
     )
     return report.model_dump()

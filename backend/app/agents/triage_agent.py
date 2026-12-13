@@ -1,7 +1,7 @@
 """High-level EmergencyTriageAgent service wrapping the compiled LangGraph workflow."""
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal, Optional
 from uuid import uuid4
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -13,18 +13,28 @@ from app.config import settings
 from app.database.connection import AsyncSessionLocal
 from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
-from app.models.triage import HumanValidationAction, SafetyStatus, ValidationStatus
+from app.models.triage import FollowUpAnswer, HumanValidationAction, SafetyStatus, ValidationStatus
 from app.safety.audit import verify_clinical_role
 
 
 class EmergencyTriageAgent:
     """Single-orchestrator clinical workflow agent with HITL checkpointing."""
 
-    def __init__(self) -> None:
+    def __init__(self, mode: Optional[Literal["agent", "baseline"]] = None) -> None:
         self._checkpointer = MemorySaver()
         self._graph = build_triage_graph(checkpointer=self._checkpointer)
+        self._mode: Literal["agent", "baseline"] = mode or settings.agent_mode
 
-    def _build_initial_state(self, intake: PatientIntakeRequest, encounter_id: str) -> TriageState:
+    @property
+    def mode(self) -> str:
+        return self._mode
+
+    def _build_initial_state(
+        self,
+        intake: PatientIntakeRequest,
+        encounter_id: str,
+        mode: Literal["agent", "baseline"],
+    ) -> TriageState:
         vitals_dict = intake.vital_signs.model_dump()
         if vitals_dict.get("age") is None and intake.age is not None:
             vitals_dict["age"] = intake.age
@@ -55,6 +65,18 @@ class EmergencyTriageAgent:
             safety_status=SafetyStatus.ROUTINE,
             escalation_triggered=False,
             escalation_records=[],
+            vitals_fingerprint=None,
+            agent_mode=mode,
+            observations=None,
+            decision_trace=[],
+            pending_question=None,
+            answered_questions=[],
+            questions_asked=0,
+            max_follow_up_questions=settings.max_follow_up_questions,
+            rag_search_count=0,
+            rag_query_override=None,
+            verification=None,
+            verification_attempts=0,
             execution_plan=[],
             next_action=None,
             iteration_count=0,
@@ -66,14 +88,35 @@ class EmergencyTriageAgent:
             errors=[],
         )
 
-    async def start_triage(self, intake: PatientIntakeRequest) -> dict[str, Any]:
-        """Run the workflow from intake until the mandatory HITL validation pause."""
+    async def start_triage(
+        self,
+        intake: PatientIntakeRequest,
+        mode: Optional[Literal["agent", "baseline"]] = None,
+    ) -> dict[str, Any]:
+        """Run the workflow until the clinician must answer a question or validate the report."""
         encounter_id = intake.encounter_id or f"ENC-{uuid4().hex[:10].upper()}"
-        initial_state = self._build_initial_state(intake, encounter_id)
+        run_mode: Literal["agent", "baseline"] = mode or self._mode
+        initial_state = self._build_initial_state(intake, encounter_id, run_mode)
         config = {"configurable": {"thread_id": encounter_id}}
 
         result_state = await self._graph.ainvoke(initial_state, config=config)
         await self._persist_snapshot(intake, encounter_id, result_state)
+        return self._format_response(encounter_id, result_state)
+
+    async def answer_follow_up(self, encounter_id: str, answer: FollowUpAnswer) -> dict[str, Any]:
+        """Resume a paused encounter with the clinician's answer to a follow-up question."""
+        config = {"configurable": {"thread_id": encounter_id}}
+        snapshot = await self._graph.aget_state(config)
+        if not snapshot or not snapshot.values:
+            raise KeyError(f"Encounter '{encounter_id}' not found in active agent checkpoints.")
+        if not snapshot.values.get("pending_question"):
+            raise KeyError(f"Encounter '{encounter_id}' has no open follow-up question.")
+
+        result_state = await self._graph.ainvoke(
+            Command(resume=answer.model_dump(mode="json")),
+            config=config,
+        )
+        await self._persist_snapshot(None, encounter_id, result_state)
         return self._format_response(encounter_id, result_state)
 
     async def submit_human_validation(
@@ -81,7 +124,7 @@ class EmergencyTriageAgent:
         encounter_id: str,
         decision: HumanValidationAction,
     ) -> dict[str, Any]:
-        """Resume the paused LangGraph workflow with clinician validation action."""
+        """Resume the paused workflow with clinician validation action."""
         if not verify_clinical_role(decision.reviewer_role):
             raise PermissionError(
                 f"Role '{decision.reviewer_role}' is not authorized to validate clinical triage reports."
@@ -149,16 +192,33 @@ class EmergencyTriageAgent:
             t.model_dump(mode="json") if hasattr(t, "model_dump") else t
             for t in (state.get("tool_trace") or [])
         ]
+        pending_question = state.get("pending_question")
+        report = state.get("triage_report")
+
+        if pending_question:
+            status = "awaiting_follow_up"
+        elif report is not None and validation == ValidationStatus.PENDING_HUMAN_REVIEW:
+            status = "awaiting_human_validation"
+        else:
+            status = "validated"
+
         return {
             "encounter_id": encounter_id,
             "patient_id": state["patient_id"],
+            "agent_mode": state.get("agent_mode", "agent"),
+            "status": status,
             "safety_status": safety.value if hasattr(safety, "value") else str(safety),
             "validation_status": validation.value if hasattr(validation, "value") else str(validation),
             "escalation_triggered": state.get("escalation_triggered", False),
             "escalation_records": state.get("escalation_records", []),
             "execution_plan": state.get("execution_plan", []),
             "tool_trace": trace,
-            "triage_report": state.get("triage_report"),
+            "triage_report": report,
+            "observations": state.get("observations"),
+            "decision_trace": state.get("decision_trace", []),
+            "pending_question": pending_question,
+            "answered_questions": state.get("answered_questions", []),
+            "verification": state.get("verification"),
             "errors": state.get("errors", []),
             "human_decision": state.get("human_decision"),
         }

@@ -46,6 +46,7 @@ class ModelExecutionStatus(BaseModel):
     device: str = "cpu"
     inference_status: Literal["completed", "unavailable", "failed", "disabled"] = "disabled"
     inference_duration_ms: Optional[float] = None
+    load_duration_ms: Optional[float] = None
     model_labels: list[str] = Field(default_factory=list)
     clinical_validation_status: str = "not_clinically_validated"
     fallback_reason: Optional[str] = None
@@ -228,6 +229,16 @@ class EscalationOutput(BaseModel):
     notification_status: Literal["dispatched", "pending", "failed"] = "dispatched"
     timestamp: datetime = Field(default_factory=utc_now)
     audit_reference: str
+
+
+class FollowUpAnswer(BaseModel):
+    """Clinician answer to an agent follow-up question."""
+
+    answer: Optional[str] = None
+    vital_signs: Optional[dict[str, Any]] = None
+    skip: bool = False
+    answered_by: str = "triage_nurse"
+    answered_at: datetime = Field(default_factory=utc_now)
 
 
 class HumanValidationAction(BaseModel):

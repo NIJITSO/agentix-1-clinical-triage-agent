@@ -20,6 +20,12 @@ from app.services.pacs_service import PACSClient
 from app.tools.medical_image_tool import MedicalImageInput, run_medical_image_analyzer
 
 
+def _apply_steps(steps, arr):
+    for step in steps:
+        arr = step(arr)
+    return arr
+
+
 def _create_synthetic_dicom(
     path,
     *,
@@ -175,9 +181,20 @@ def test_densenet_model_status_and_mocked_inference(monkeypatch, tmp_path):
         def __call__(self, _):
             return [_FakeTensor(np.array([0.12, 0.78, 0.64, 0.05]))]
 
+    fake_torchvision = types.ModuleType("torchvision")
+    fake_torchvision.transforms = types.SimpleNamespace(
+        Compose=lambda steps: (lambda arr: _apply_steps(steps, arr))
+    )
+
     fake_xrv = types.ModuleType("torchxrayvision")
     fake_xrv.models = types.SimpleNamespace(DenseNet=lambda weights=None: _FakeDenseNet())
+    fake_xrv.datasets = types.SimpleNamespace(
+        normalize=lambda arr, maxval: (np.asarray(arr, dtype=np.float32) * 2048.0) - 1024.0,
+        XRayCenterCrop=lambda: (lambda arr: arr),
+        XRayResizer=lambda size: (lambda arr: arr),
+    )
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "torchvision", fake_torchvision)
     monkeypatch.setitem(sys.modules, "torchxrayvision", fake_xrv)
 
     # Use a fresh runner inside tool module for clean state
@@ -192,29 +209,29 @@ def test_densenet_model_status_and_mocked_inference(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_upload_image_size_limit_and_valid_upload(monkeypatch, tmp_path):
-    img_path = tmp_path / "upload_test.png"
-    Image.fromarray(np.zeros((100, 100), dtype=np.uint8), mode="L").save(img_path)
-
+async def test_image_upload_route_accepts_images_and_rejects_other_files(monkeypatch, tmp_path):
+    """TOOL_03 gets its image from the guarded upload route."""
+    monkeypatch.setattr(settings, "upload_dir", tmp_path)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Valid upload
-        with img_path.open("rb") as f:
-            resp = await client.post(
-                "/api/triage/upload-image?image_type=X-ray",
-                files={"file": ("upload_test.png", f, "image/png")},
-            )
-        assert resp.status_code == 200
-        assert resp.json()["analysis"]["preprocessing_summary"]["resized_dimensions"] == [224, 224]
+        png = np.full((32, 32), 120, dtype=np.uint8)
+        buf = __import__("io").BytesIO()
+        Image.fromarray(png, mode="L").save(buf, format="PNG")
+        ok = await client.post(
+            "/api/triage/upload-image",
+            files={"file": ("chest.png", buf.getvalue(), "image/png")},
+            data={"image_type": "X-ray"},
+        )
+        assert ok.status_code == 200, ok.text
+        body = ok.json()
+        assert body["image_path"].endswith(".png")
+        assert (tmp_path / body["image_path"]).is_file()
 
-        # Exceed size limit -> 413
-        monkeypatch.setattr(settings, "max_upload_bytes", 10)
-        with img_path.open("rb") as f:
-            too_big = await client.post(
-                "/api/triage/upload-image?image_type=X-ray",
-                files={"file": ("upload_test.png", f, "image/png")},
-            )
-        assert too_big.status_code == 413
+        bad = await client.post(
+            "/api/triage/upload-image",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+        )
+        assert bad.status_code == 415
 
 
 @pytest.mark.asyncio

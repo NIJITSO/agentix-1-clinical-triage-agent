@@ -1,0 +1,451 @@
+{
+  "evaluation": "agent_vs_fixed_pipeline",
+  "timestamp_utc": "2026-12-13T01:46:55.693242+00:00",
+  "llm_mode": "deterministic",
+  "reproducibility": {
+    "python_version": "3.14.2",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "note": "Both modes run the same deterministic safety layer. The agent differs only in observations, tool choice and follow-up questions. The records are simulated; this is not a clinical validation.",
+  "summary": {
+    "baseline_pipeline": {
+      "cases": 7,
+      "missed_urgent_cases": 2,
+      "urgent_detection_rate": 0.7143,
+      "questions_asked": 0,
+      "useful_questions": 0,
+      "useful_question_rate": 0.0,
+      "tool_calls_total": 45,
+      "tool_calls_per_case": 6.43,
+      "mean_response_ms": 40.9,
+      "mean_vital_completeness": 0.5714,
+      "reports_verified": "7/7"
+    },
+    "agent": {
+      "cases": 7,
+      "missed_urgent_cases": 0,
+      "urgent_detection_rate": 1.0,
+      "questions_asked": 6,
+      "useful_questions": 5,
+      "useful_question_rate": 0.8333,
+      "tool_calls_total": 53,
+      "tool_calls_per_case": 7.57,
+      "mean_response_ms": 57.9,
+      "mean_vital_completeness": 0.7143,
+      "reports_verified": "7/7"
+    }
+  },
+  "cases": [
+    {
+      "case_id": "C1_chest_pain_hypoxemia_missing_bp",
+      "mode": "baseline",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": false,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 7,
+      "response_ms": 44.3,
+      "report_missing_information": [
+        "Blood pressure",
+        "Temperature",
+        "Respiratory rate",
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.4,
+      "verification_supported": true,
+      "claims_checked": 18,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C1_chest_pain_hypoxemia_missing_bp",
+      "mode": "agent",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": false,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 2,
+      "questions": [
+        {
+          "id": "bp_missing_with_chest_pain",
+          "question": "Blood pressure is not recorded. What is the patient's blood pressure?",
+          "answered": true,
+          "fields": [
+            "blood_pressure_systolic",
+            "blood_pressure_diastolic"
+          ]
+        },
+        {
+          "id": "rr_missing_with_dyspnea",
+          "question": "Respiratory rate is not recorded. What is the respiratory rate per minute?",
+          "answered": false,
+          "fields": [
+            "respiratory_rate"
+          ]
+        }
+      ],
+      "useful_questions": 1,
+      "tool_calls": 9,
+      "response_ms": 60.4,
+      "report_missing_information": [
+        "Temperature",
+        "Respiratory rate",
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.6,
+      "verification_supported": true,
+      "claims_checked": 17,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C2_chest_pain_steady_vitals_missing_bp",
+      "mode": "baseline",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": false,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 7,
+      "response_ms": 31.2,
+      "report_missing_information": [
+        "Blood pressure",
+        "Temperature",
+        "Respiratory rate",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.4,
+      "verification_supported": true,
+      "claims_checked": 10,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C2_chest_pain_steady_vitals_missing_bp",
+      "mode": "agent",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": false,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 1,
+      "questions": [
+        {
+          "id": "bp_missing_with_chest_pain",
+          "question": "Blood pressure is not recorded. What is the patient's blood pressure?",
+          "answered": true,
+          "fields": [
+            "blood_pressure_systolic",
+            "blood_pressure_diastolic"
+          ]
+        }
+      ],
+      "useful_questions": 1,
+      "tool_calls": 8,
+      "response_ms": 43.2,
+      "report_missing_information": [
+        "Temperature",
+        "Respiratory rate",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.6,
+      "verification_supported": true,
+      "claims_checked": 9,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C3_hidden_hypotension_after_answer",
+      "mode": "baseline",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": true,
+      "final_safety_status": "routine",
+      "escalation_triggered": false,
+      "missed_urgent": true,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 6,
+      "response_ms": 46.3,
+      "report_missing_information": [
+        "Blood pressure",
+        "Temperature",
+        "Respiratory rate",
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.4,
+      "verification_supported": true,
+      "claims_checked": 10,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C3_hidden_hypotension_after_answer",
+      "mode": "agent",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": true,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 1,
+      "questions": [
+        {
+          "id": "bp_missing_with_chest_pain",
+          "question": "Blood pressure is not recorded. What is the patient's blood pressure?",
+          "answered": true,
+          "fields": [
+            "blood_pressure_systolic",
+            "blood_pressure_diastolic"
+          ]
+        }
+      ],
+      "useful_questions": 1,
+      "tool_calls": 8,
+      "response_ms": 75.3,
+      "report_missing_information": [
+        "Temperature",
+        "Respiratory rate",
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.6,
+      "verification_supported": true,
+      "claims_checked": 12,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C4_hidden_tachypnea_after_answer",
+      "mode": "baseline",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": true,
+      "final_safety_status": "routine",
+      "escalation_triggered": false,
+      "missed_urgent": true,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 6,
+      "response_ms": 38.7,
+      "report_missing_information": [
+        "Blood pressure",
+        "Temperature",
+        "Respiratory rate",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.4,
+      "verification_supported": true,
+      "claims_checked": 10,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C4_hidden_tachypnea_after_answer",
+      "mode": "agent",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": true,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 1,
+      "questions": [
+        {
+          "id": "rr_missing_with_dyspnea",
+          "question": "Respiratory rate is not recorded. What is the respiratory rate per minute?",
+          "answered": true,
+          "fields": [
+            "respiratory_rate"
+          ]
+        }
+      ],
+      "useful_questions": 1,
+      "tool_calls": 8,
+      "response_ms": 83.7,
+      "report_missing_information": [
+        "Blood pressure",
+        "Temperature",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.6,
+      "verification_supported": true,
+      "claims_checked": 12,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C5_fever_missing_temperature",
+      "mode": "baseline",
+      "ground_truth_urgent": false,
+      "urgency_requires_answer": false,
+      "final_safety_status": "routine",
+      "escalation_triggered": false,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 6,
+      "response_ms": 38.0,
+      "report_missing_information": [
+        "Blood pressure",
+        "Temperature",
+        "Respiratory rate",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.4,
+      "verification_supported": true,
+      "claims_checked": 9,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C5_fever_missing_temperature",
+      "mode": "agent",
+      "ground_truth_urgent": false,
+      "urgency_requires_answer": false,
+      "final_safety_status": "elevated_attention",
+      "escalation_triggered": false,
+      "missed_urgent": false,
+      "questions_asked": 1,
+      "questions": [
+        {
+          "id": "temp_missing_with_fever",
+          "question": "Temperature is not recorded. What is the measured body temperature in Celsius?",
+          "answered": true,
+          "fields": [
+            "body_temperature"
+          ]
+        }
+      ],
+      "useful_questions": 1,
+      "tool_calls": 7,
+      "response_ms": 52.7,
+      "report_missing_information": [
+        "Blood pressure",
+        "Respiratory rate",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 0.6,
+      "verification_supported": true,
+      "claims_checked": 9,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C6_neurological_red_flag",
+      "mode": "baseline",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": false,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 7,
+      "response_ms": 38.4,
+      "report_missing_information": [
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 1.0,
+      "verification_supported": true,
+      "claims_checked": 10,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C6_neurological_red_flag",
+      "mode": "agent",
+      "ground_truth_urgent": true,
+      "urgency_requires_answer": false,
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalation_triggered": true,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 7,
+      "response_ms": 50.4,
+      "report_missing_information": [
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 1.0,
+      "verification_supported": true,
+      "claims_checked": 10,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C7_low_acuity_ankle",
+      "mode": "baseline",
+      "ground_truth_urgent": false,
+      "urgency_requires_answer": false,
+      "final_safety_status": "routine",
+      "escalation_triggered": false,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 6,
+      "response_ms": 49.6,
+      "report_missing_information": [
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 1.0,
+      "verification_supported": true,
+      "claims_checked": 8,
+      "pending_question_after_run": false
+    },
+    {
+      "case_id": "C7_low_acuity_ankle",
+      "mode": "agent",
+      "ground_truth_urgent": false,
+      "urgency_requires_answer": false,
+      "final_safety_status": "routine",
+      "escalation_triggered": false,
+      "missed_urgent": false,
+      "questions_asked": 0,
+      "questions": [],
+      "useful_questions": 0,
+      "tool_calls": 6,
+      "response_ms": 39.4,
+      "report_missing_information": [
+        "Symptom onset / duration",
+        "Allergy status",
+        "Current medications",
+        "Past medical history"
+      ],
+      "vital_completeness": 1.0,
+      "verification_supported": true,
+      "claims_checked": 8,
+      "pending_question_after_run": false
+    }
+  ]
+}

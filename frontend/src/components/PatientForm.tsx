@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { FileImage, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { Paperclip, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { apiClient } from '../api/client';
 import type { ImageReference, PatientIntakePayload, VitalSignsInput } from '../types';
 import { VitalSignsPanel } from './VitalSignsPanel';
 
@@ -41,11 +42,32 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     initialData?.vital_signs ?? { ...EMPTY_VITALS, age: 58, heart_rate: 115, oxygen_saturation: 91 },
   );
 
-  // Optional medical image reference (TOOL_03)
-  const [imagePath, setImagePath] = useState('');
-  const [imageType, setImageType] = useState<ImageReference['image_type']>('X-ray');
-  const [imageContext, setImageContext] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [imageRef, setImageRef] = useState<ImageReference | null>(null);
+  const [imageType, setImageType] = useState<ImageReference['image_type']>('X-ray');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingImage(true);
+    setImageError(null);
+    try {
+      const uploaded = await apiClient.uploadImage(file, imageType);
+      setImageRef({
+        image_path: uploaded.image_path,
+        image_type: uploaded.image_type,
+        clinical_context: uploaded.clinical_context ?? undefined,
+      });
+    } catch (err) {
+      setImageRef(null);
+      setImageError(err instanceof Error ? err.message : 'Image upload failed');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   const handleLoadSample = async () => {
     setValidationError(null);
@@ -58,8 +80,6 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     setNotes(sample.clinical_notes);
     setHistory(sample.medical_history ?? '');
     setVitals(sample.vital_signs);
-    setImagePath('');
-    setImageContext('');
   };
 
   const handleClear = () => {
@@ -72,8 +92,8 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     setNotes('');
     setHistory('');
     setVitals({ ...EMPTY_VITALS });
-    setImagePath('');
-    setImageContext('');
+    setImageRef(null);
+    setImageError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -101,15 +121,6 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     }
 
     setValidationError(null);
-    const imageRefs: ImageReference[] = imagePath.trim()
-      ? [
-          {
-            image_path: imagePath.trim(),
-            image_type: imageType,
-            clinical_context: imageContext.trim() || undefined,
-          },
-        ]
-      : [];
 
     await onSubmit({
       patient_id: patientId.trim(),
@@ -120,7 +131,7 @@ export const PatientForm: React.FC<PatientFormProps> = ({
       medical_history: history.trim(),
       reported_symptoms: symptoms,
       vital_signs: { ...vitals, age },
-      image_references: imageRefs,
+      image_references: imageRef ? [imageRef] : [],
     });
   };
 
@@ -269,39 +280,19 @@ export const PatientForm: React.FC<PatientFormProps> = ({
         </div>
       </section>
 
-      {/* Section 3: Vital Signs */}
-      <VitalSignsPanel vitals={vitals} onChange={setVitals} />
-
-      {/* Section 4: Optional Medical Image Reference (TOOL_03 MVP) */}
-      <section className="panel" aria-labelledby="imaging-ref-heading">
+      {/* Section 3: Optional medical image (TOOL_03) */}
+      <section className="panel" aria-labelledby="imaging-heading">
         <div className="panel-header">
-          <h2 id="imaging-ref-heading" className="panel-title">
-            <FileImage size={15} color="var(--text-secondary)" /> Optional Medical Image Reference (TOOL_03)
+          <h2 id="imaging-heading" className="panel-title">
+            Medical Image (optional)
           </h2>
-          <span className="status-badge">MVP BOUNDARY · DEFERRED IF URGENT</span>
+          <span className="panel-subtitle">Read by TOOL_03 when the agent needs it</span>
         </div>
-
-        <div className="panel-body stack-sm">
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-            Optional server-accessible image reference (`.png`, `.jpg`, `.jpeg`, `.dcm`, `.dicom`). In prototype mode, `TOOL_03` validates format/availability without diagnostic CV inference and is automatically deferred when critical escalation triggers.
-          </div>
-
-          <div className="grid-3">
-            <div>
-              <label className="field-label" htmlFor="intake-image-path">
-                <span>Image File Path / Reference</span>
-              </label>
-              <input
-                id="intake-image-path"
-                className="input mono"
-                value={imagePath}
-                onChange={(e) => setImagePath(e.target.value)}
-                placeholder="Optional, e.g. chest_xray.dcm"
-              />
-            </div>
+        <div className="panel-body stack-md">
+          <div className="grid-2">
             <div>
               <label className="field-label" htmlFor="intake-image-type">
-                <span>Modality</span>
+                <span>Image type</span>
               </label>
               <select
                 id="intake-image-type"
@@ -309,31 +300,52 @@ export const PatientForm: React.FC<PatientFormProps> = ({
                 value={imageType}
                 onChange={(e) => setImageType(e.target.value as ImageReference['image_type'])}
               >
-                <option value="X-ray">X-ray</option>
+                <option value="X-ray">Chest X-ray</option>
                 <option value="CT">CT</option>
                 <option value="MRI">MRI</option>
                 <option value="Other">Other</option>
               </select>
             </div>
             <div>
-              <label className="field-label" htmlFor="intake-image-context">
-                <span>Imaging Clinical Context</span>
+              <label className="field-label" htmlFor="intake-image">
+                <span>Attach image</span>
+                <span className="field-hint">PNG, JPEG or DICOM</span>
               </label>
               <input
-                id="intake-image-context"
+                id="intake-image"
+                type="file"
                 className="input"
-                value={imageContext}
-                onChange={(e) => setImageContext(e.target.value)}
-                placeholder="Optional clinical indication"
+                accept=".png,.jpg,.jpeg,.dcm,.dicom"
+                onChange={(e) => void handleImageChange(e)}
+                disabled={uploadingImage}
               />
             </div>
+          </div>
+          {uploadingImage && (
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              <Paperclip size={12} /> Uploading image...
+            </div>
+          )}
+          {imageRef && (
+            <div className="status-badge info" style={{ justifySelf: 'start' }}>
+              Attached: {imageRef.image_type} · {imageRef.image_path}
+            </div>
+          )}
+          {imageError && (
+            <div style={{ fontSize: 12.5, color: '#fca5a5' }}>{imageError}</div>
+          )}
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            The image model is advisory. A radiologist must review every finding.
           </div>
         </div>
       </section>
 
+      {/* Section 4: Vital Signs */}
+      <VitalSignsPanel vitals={vitals} onChange={setVitals} />
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          Execution pauses at the mandatory Human-in-the-Loop validation checkpoint before final documentation.
+          The agent may ask for a missing measurement, then pauses at the mandatory clinician validation checkpoint.
         </span>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
           <Play size={14} /> {submitting ? 'Executing Triage Workflow...' : 'Run Triage Assessment'}

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from operator import add
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 from typing_extensions import TypedDict
 
 from app.models.triage import SafetyStatus, ToolExecutionRecord, ValidationStatus
@@ -45,6 +45,22 @@ class TriageState(TypedDict):
     safety_status: SafetyStatus
     escalation_triggered: bool
     escalation_records: Annotated[list[dict[str, Any]], add]
+    vitals_fingerprint: Optional[str]
+
+    # Agent observations & decisions
+    agent_mode: Literal["agent", "baseline"]
+    observations: Optional[dict[str, Any]]
+    decision_trace: Annotated[list[dict[str, Any]], add]
+    pending_question: Optional[dict[str, Any]]
+    answered_questions: Annotated[list[dict[str, Any]], add]
+    questions_asked: int
+    max_follow_up_questions: int
+    rag_search_count: int
+    rag_query_override: Optional[str]
+
+    # Report verification
+    verification: Optional[dict[str, Any]]
+    verification_attempts: int
 
     # Orchestration & planning
     execution_plan: Annotated[list[str], add]

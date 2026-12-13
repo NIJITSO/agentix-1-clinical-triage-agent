@@ -1,331 +1,240 @@
-# Agentix_1 — Multimodal AI Agent for Emergency Department Triage and Clinical Prioritization
+# Agentix_1 — One Triage Agent That Observes, Decides, Asks and Checks
 
-**Team:** Mohamed Nafii, Badr Martaj  
-**Category:** Agentic Artificial Intelligence (Healthcare & Emergency Medicine)  
-**Architecture:** Single-Orchestrator Tool-Using AI Agent with Human-in-the-Loop Oversight  
+**Team:** Mohamed Nafii, Badr Martaj
+**Category:** Agentic Artificial Intelligence (Healthcare & Emergency Medicine)
+**Architecture:** One orchestrator agent + deterministic safety layer outside the agent + human-in-the-loop approval
 
-> **Clinical Safety & Prototype Notice:**  
-> `Agentix_1` (`EmergencyTriageAgent`) is a **clinical decision-support prototype**. It does **not** independently diagnose patients, prescribe treatments, or finalize real-world triage priorities. All protocols in `knowledge_base/` are synthetic/educational prototype references, and every assessment requires explicit validation by an authorized healthcare professional.
+> **Clinical Safety & Prototype Notice**
+> `Agentix_1` is a **clinical decision-support prototype**. It does not diagnose, prescribe, or set a final triage priority. All protocols in `knowledge_base/` are synthetic and educational. Every encounter needs validation by an authorized clinician.
 
-> **Known Model & Evaluation Limitations:**  
-> Optional `ClinicalBERT` (`samrawal/bert-base-uncased_clinical-ner`) is an **English-only** checkpoint, so **French NLP uses deterministic extraction**. Optional `DenseNet-121` (`densenet121-res224-all`) outputs **raw, uncalibrated scores** (not clinical probabilities), and real-model verification on a **synthetic phantom image** does not establish diagnostic accuracy. **No CT/MRI or nnU-Net diagnostic model is available** (`inference_status="unavailable"`).
-
-> **Phase 3 — Clinical Evaluation & Reliability (`evaluation/`):**  
-> Reproducible evaluation pipelines (`evaluation/run_phase3_evaluation.py`, `evaluation/metrics.py`) verify `TOOL_01` on controlled EN/FR vignettes (evaluated separately), `TOOL_02` against independent `RCP-NEWS2-2017` reference cases (`5/5` exact match), and structured failure/uncertainty cases (`tests/test_phase3_evaluation.py`). **External imaging dataset evaluation (e.g., CheXpert/MIMIC-CXR) and clinical validation remain `NOT PERFORMED`.**
-
-> **Full Guides:**  
-> - **[Full Project Report (Status, Tests, Requirements & Recommendations)](docs/PROJECT_REPORT.md)** — complete summary of what was built, observed test/verification results, and next steps.  
-> - **[Business Intelligence, User Guide & All 8 Use Cases](docs/USER_AND_BUSINESS_GUIDE.md)** — roles, UI walkthrough, and concrete clinical scenarios.  
-> - **[Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)** — implementation details, trigger logic, and input/output examples for every tool.  
-> - **[Production & Real-World Readiness Roadmap](docs/PRODUCTION_ROADMAP.md)** — security, PostgreSQL checkpoints, FHIR/PACS interoperability, ML validation, and regulatory rollout plan.
+> **What is not done, and is not claimed:** no hospital system is connected, no device feed is
+> live, no CT/MRI model is used, no external ML risk model is loaded, and no clinical
+> validation was performed. See [Future Work](docs/FUTURE_WORK.md).
 
 ---
 
-## Table of Contents
-1. [Full Project Report (Separate Page)](docs/PROJECT_REPORT.md)
-2. [Business Intelligence, User Guide & Use Cases (Separate Page)](docs/USER_AND_BUSINESS_GUIDE.md)
-3. [Specialized Tools Reference `TOOL_01`–`TOOL_08` (Separate Page)](docs/TOOLS_REFERENCE.md)
-4. [Production & Real-World Readiness Roadmap (Separate Page)](docs/PRODUCTION_ROADMAP.md)
-5. [What Problem Does Agentix_1 Solve?](#what-problem-does-agentix_1-solve)
-6. [Why an Agentic AI System (Not Just a Chatbot or Classifier)?](#why-an-agentic-ai-system-not-just-a-chatbot-or-classifier)
-7. [System Architecture](#system-architecture)
-8. [Workflow & Conditional Execution](#workflow--conditional-execution)
-9. [The 8 Specialized Tools (`TOOL_01`–`TOOL_08`)](#the-8-specialized-tools-tool_01tool_08)
-10. [Walkthrough: Example Scenario `P001`](#walkthrough-example-scenario-p001)
-11. [Safety Controls & Clinical Guardrails](#safety-controls--clinical-guardrails)
-12. [Human-in-the-Loop (HITL) Validation](#human-in-the-loop-hitl-validation)
-13. [Project Structure](#project-structure)
-14. [API Endpoints](#api-endpoints)
-15. [Getting Started (Local Setup)](#getting-started-local-setup)
-16. [Running Tests & Frontend Build](#running-tests--frontend-build)
+## What the agent does
+
+The agent is not a fixed pipeline. After each step it reads the clinical picture: symptoms,
+available measurements, missing measurements, contradictions, warning signs and protocol hits
+(no patient name, no patient ID). Then it chooses one of these actions:
+
+1. **Run a tool** — medical NLP, protocol search, or risk assessment.
+2. **Skip a tool** — if the findings make it unnecessary.
+3. **Repeat the protocol search** with a better clinical query.
+4. **Ask one follow-up question** — for example blood pressure when chest pain has no blood
+   pressure recorded. It waits for the answer, then reassesses.
+5. **Stop and generate the report.**
+
+The decisions are visible in the UI: what the agent knew, what it chose, and why.
+
+### Safety is outside the agent
+
+These always run, whatever the agent decides:
+
+- **Vital-sign analysis (TOOL_02)** runs in a mandatory safety node before the agent's first choice and after every tool.
+- **Red-flag rules** (`backend/app/safety/clinical_guardrails.py`) run in the same node.
+- **Escalation (TOOL_08)** fires immediately on a critical rule, before any optional work.
+- **Clinician approval** is a LangGraph `interrupt()` that the agent cannot skip.
+
+The agent can never remove, skip or delay these steps.
+
+### The report is checked before a clinician sees it
+
+`backend/app/safety/report_verifier.py` checks every statement in the report against:
+
+1. the patient input,
+2. a tool result,
+3. a retrieved protocol.
+
+Each symptom, observation, warning sign, missing item and protocol citation must match a source.
+The bounded summary must not add a clinical term, a diagnosis or a number that is not in the
+evidence. If a statement fails, the report is sent back **once** and regenerated with the
+template explanation. The verdict (claims checked, unsupported statements) is shown in the UI.
 
 ---
 
-## What Problem Does Agentix_1 Solve?
+## The negation fix (done first)
 
-Emergency departments receive patients with diverse symptoms, medical histories, and levels of clinical urgency. Triage staff must rapidly:
-- Combine unstructured patient descriptions, triage notes, and numerical vital signs.
-- Catch subtle or critical warning signs without overlooking incomplete measurements.
-- Consult approved clinical protocols consistently under time pressure.
-- Produce structured, explainable documentation with a full audit trail.
+Deterministic clinical NER was missing several negation forms. These are now covered and tested
+in `tests/test_nlp_tool.py`:
 
-`Agentix_1` acts as an **intelligent workflow orchestrator** that prepares an evidence-based, explainable triage summary and proposed priority assessment while leaving every clinical decision under qualified human supervision.
-
----
-
-## Why an Agentic AI System (Not Just a Chatbot or Classifier)?
-
-In a traditional ML classifier or single-prompt chatbot, patient inputs go into one prompt or model and a triage label comes out without verification, protocol citations, or safety guarantees.
-
-In `Agentix_1`:
-- **The LLM is the bounded reasoning & planning component**, not the diagnostic oracle.
-- **Specialized tools** (NLP extraction, deterministic vital sign validation, RAG retrieval over approved protocols, hybrid clinical risk assessment, report generation, record management, and escalation notification) perform the actual clinical data processing.
-- **Conditional orchestration** (powered by **LangGraph**) decides *which* tools are needed for a given patient, skips irrelevant ones, detects contradictions, tracks missing measurements without inventing defaults, recovers gracefully from tool failures, and pauses for mandatory clinician approval.
+| Text | Before | After |
+| :--- | :--- | :--- |
+| "The patient did not have chest pain." | symptom | negated |
+| "Patient has not had any fever." | symptom | negated |
+| "Chest pain is absent." | symptom | negated |
+| "The patient is not short of breath." | not detected | negated |
+| "Je n'ai pas de fièvre et je tousse." | cough swallowed by French negation | fever negated, cough positive |
+| "Chest pain is not severe." | would negate chest pain | chest pain stays positive |
 
 ---
 
-## System Architecture
-
-```mermaid
-flowchart TB
-    UI["User Interface (React + TypeScript)"] -->|"Patient Intake & Validation Actions"| API["FastAPI Backend (/api/triage, /api/patients, /api/reports)"]
-    API --> ORCH["Single Orchestrator: EmergencyTriageAgent (LangGraph)"]
-    ORCH <-->|"Tool Selection & Bounded Synthesis"| LLM["LLM Reasoning Service (OpenAI / Gemini / Ollama / Deterministic Fallback)"]
-    ORCH -->|"Structured Pydantic I/O"| TOOLS["Specialized Tool Layer (TOOL_01 - TOOL_08)"]
-    ORCH -->|"After Every Tool"| SAFETY["Deterministic Safety & Validation Layer (clinical_guardrails.py)"]
-    SAFETY -->|"Immediate Red-Flag Alert"| ESC["TOOL_08: Escalation & Audit Trail"]
-    TOOLS <-->|"Protocol Search"| KB["Clinical Knowledge Base (knowledge_base/)"]
-    TOOLS <-->|"Encounter Read / Write"| DB["Database (SQLAlchemy: SQLite dev / PostgreSQL prod)"]
-```
-
-### Key Layers
-- **Frontend (`frontend/`)**: React + TypeScript application with 4 views:
-  - **Patient Intake**: Multimodal form for symptoms, clinical notes, history, and vital signs (includes a one-click **Load Scenario P001** button).
-  - **Agent Trace & Alerts**: Displays the orchestrator's step-by-step execution plan, each tool's inputs/outputs/status, and real-time escalation alerts.
-  - **Clinical Report & HITL**: Displays the explainable report (symptoms, observations, warning signs, missing information, RAG protocol citations) and clinician review controls.
-  - **Dashboard**: Lists recent encounters, active escalation alerts, and backend status.
-- **Backend (`backend/app/`)**: FastAPI + LangGraph orchestrator + Pydantic v2 schemas + async SQLAlchemy persistence + audit logging.
-- **Knowledge Base (`knowledge_base/`)**: Versioned JSON protocol documents indexed at startup for grounded Retrieval-Augmented Generation (RAG).
-
----
-
-## Workflow & Conditional Execution
-
-The LangGraph workflow (`backend/app/agents/workflow.py`) executes as a stateful graph over `TriageState`:
+## Workflow
 
 ```mermaid
 flowchart TD
-    START(["START"]) --> INTAKE["intake_node (TOOL_06 Read)"]
-    INTAKE --> ORCH["orchestrator_node (Select Next Relevant Tool)"]
+    START([START]) --> INTAKE["intake_node (TOOL_06 read)"]
+    INTAKE --> SAFETY["safety_gate_node (MANDATORY: TOOL_02 vitals + red flags + TOOL_08)"]
+    SAFETY --> ORCH["orchestrator_node (observations -> choose action)"]
 
-    ORCH -->|"Unstructured text / symptoms"| NLP["nlp_node (TOOL_01)"]
-    ORCH -->|"Vital signs provided"| VITALS["vitals_node (TOOL_02)"]
-    ORCH -->|"Clinical context ready"| RAG["rag_node (TOOL_04)"]
-    ORCH -->|"Structured findings ready"| RISK["risk_node (TOOL_05)"]
-    ORCH -->|"Image present & non-urgent"| IMAGE["image_node (TOOL_03)"]
-    ORCH -->|"Analysis complete or max steps"| REPORT["report_node (TOOL_07)"]
+    ORCH -->|"run tool"| NLP["nlp_node (TOOL_01)"]
+    ORCH -->|"run tool"| RAG["rag_node (TOOL_04, optional refined query)"]
+    ORCH -->|"run tool"| RISK["risk_node (TOOL_05)"]
+    ORCH -->|"ask question"| ASK["follow_up_question_node (interrupt + wait)"]
+    ORCH -->|"stop"| REPORT["report_node (TOOL_07)"]
 
-    NLP --> SAFETY["safety_gate_node (Deterministic Guardrails)"]
-    VITALS --> SAFETY
+    NLP --> SAFETY
     RAG --> SAFETY
     RISK --> SAFETY
-    IMAGE --> SAFETY
+    ASK -->|"answer merged -> vitals re-analysed"| SAFETY
 
-    SAFETY -->|"Critical rule triggered"| ESC["escalation_node (TOOL_08 Immediate Alert)"]
-    ESC --> ORCH
-    SAFETY -->|"No new critical trigger"| ORCH
-
-    REPORT --> HITL["human_validation_node (LangGraph interrupt)"]
+    REPORT --> VERIFY["verify_node (input / tool / protocol support)"]
+    VERIFY -->|"unsupported, first retry"| REPORT
+    VERIFY -->|"supported or second attempt"| HITL["human_validation_node (interrupt)"]
     HITL -->|"Request_additional_information"| ORCH
-    HITL -->|"Approve / Modify / Reject"| DOC["documentation_node (TOOL_06 Write)"]
-    DOC --> END(["END"])
+    HITL -->|"Approve / Modify / Reject"| DOC["documentation_node (TOOL_06 write)"]
+    DOC --> END([END])
 ```
 
 ---
 
-## The 8 Specialized Tools (`TOOL_01`–`TOOL_08`)
+## Agent vs the fixed pipeline
 
-| ID | Tool Name | File | Purpose & Behavior |
-| :--- | :--- | :--- | :--- |
-| **TOOL_01** | **Medical NLP Extractor** | `backend/app/tools/medical_nlp_tool.py` | Bilingual (EN/FR) Clinical NER & terminology normalization (`SNOMED-CT`, `ICD-10-CM`, `RxNorm`) with clause/coordination negation scope, temporal classification (`current`, `historical`, `resolved`, `unknown`), heuristic confidence + `requires_human_review`, optional `samrawal/bert-base-uncased_clinical-ner` (`ClinicalBERT`), and optional OpenAI/Gemini/Ollama LLM NER. |
-| **TOOL_02** | **Vital Signs Analyzer** | `backend/app/tools/vital_signs_tool.py` | **100% deterministic.** Explicit unit conversion (`F → C`, `kPa → mmHg`), PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017` (Scale 1/2, supplemental O2, AVPU, `<16y` & missing-age guards), timestamped trend analysis, and HL7 FHIR R4 / HL7v2 ORU ingestion (`POST /api/triage/device-ingest`). |
-| **TOOL_03** | **Medical Image Analyzer** | `backend/app/tools/medical_image_tool.py` | **Preprocessing + Optional DenseNet-121.** PNG/JPEG corruption & EXIF/aspect-ratio preprocessing, DICOM (`pydicom`) `MONOCHROME1`/VOI LUT/CT HU windowing/MRI z-score normalization, optional `torchxrayvision` DenseNet-121 (`densenet121-res224-all`), `POST /api/triage/upload-image`, and PACS DICOMweb client (`QIDO-RS`, `WADO-RS`, `STOW-RS`). |
-| **TOOL_04** | **Medical Knowledge Retrieval** | `backend/app/tools/medical_rag_tool.py` | Hybrid **Okapi BM25 + Biomedical Concept Embeddings + Reciprocal Rank Fusion (RRF)** (`embedding_service.py` + `medical_protocol_service.py`) over `knowledge_base/`, returning grounded passages, document IDs, versions, and approval status. |
-| **TOOL_05** | **Clinical Risk Assessment Engine** | `backend/app/tools/risk_assessment_tool.py` | Standardized **NEWS2** + **qSOFA** clinical scoring + deterministic red-flag rules, with optional externally validated ML model loading (`scripts/train_risk_model.py` + `risk_model_service.py`). Never imputes missing vitals and always returns `assessment="requires_professional_review"`. |
-| **TOOL_06** | **Patient Record Manager** | `backend/app/tools/patient_record_tool.py` | Reads prior patient encounter history at intake and writes validated reports, tool traces, and human decisions to SQLAlchemy (`encounters` and `audit_logs` tables). |
-| **TOOL_07** | **Triage Report Generator** | `backend/app/tools/report_generator_tool.py` | Uses Jinja2 + Pydantic + bounded LLM/template synthesis to assemble an explainable `ClinicalTriageReport` containing symptoms, observations, warning signs, missing info, contradictions, protocol citations, tool failures, and `validation_status="pending_human_review"`. |
-| **TOOL_08** | **Clinical Escalation & Notification** | `backend/app/tools/escalation_tool.py` | Dispatches immediate alerts (`CRITICAL` / `HIGH` / `MODERATE`) with evidence and audit references when deterministic safety rules trigger, surfacing them in the API (`/api/triage/alerts`, `/api/triage/ws/alerts`) and UI Alert Panel. |
+The fixed pipeline is kept as `AGENTIX_AGENT_MODE=baseline` and as the fallback when no LLM is
+configured. Both modes run the same deterministic safety layer, so the difference is only in
+observations, tool choice and questions.
 
----
+Reproduce with:
 
-## Walkthrough: Example Scenario `P001`
+```powershell
+.\.venv\Scripts\python.exe evaluation\run_agent_evaluation.py
+```
 
-Given the built-in `P001` scenario:
-- **Patient:** `P001`, Age `58`, Sex `M`
-- **Symptoms:** `Chest pain`, `Difficulty breathing`
-- **Vital Signs:** `heart_rate = 115`, `oxygen_saturation = 91`, while `blood_pressure`, `body_temperature`, and `respiratory_rate` are `null` (unavailable).
+Observed result on the 7 scripted cases (`evaluation/results/agent_vs_pipeline_results.json`):
 
-**What `EmergencyTriageAgent` does step-by-step:**
-1. **Intake (`TOOL_06`):** Initializes encounter `ENC-...`, logs `ENCOUNTER_INTAKE_STARTED`, and checks prior authorized records.
-2. **NLP Extraction (`TOOL_01`):** Extracts `Chest pain` and `Difficulty breathing`, flagging both as warning signs.
-3. **Vital Signs Validation (`TOOL_02`):** Validates `HR = 115 bpm` (elevated) and `SpO2 = 91%` (low oxygen saturation / hypoxemia), and explicitly lists `Blood pressure`, `Temperature`, and `Respiratory rate` under `missing_measurements`.
-4. **Deterministic Safety Gate (`TOOL_08`):** `clinical_guardrails.py` triggers `RED_FLAG_HYPOXEMIA` (`SpO2 <= 92%`), `RED_FLAG_CHEST_PAIN_DYSPNEA`, and `RED_FLAG_TACHYCARDIA_WITH_CARDIOPULMONARY_SYMPTOMS` immediately—setting `safety_status = "urgent_human_assessment_required"` and dispatching a `CRITICAL` alert without waiting on optional tools or LLM consensus.
-5. **Knowledge Retrieval (`TOOL_04`):** Retrieves grounded passages from `PROTO_CARDIO_001` (*Acute Chest Pain and Suspected Acute Coronary Syndrome Triage Protocol*) and `PROTO_RESP_002` (*Acute Respiratory Distress and Hypoxemia Triage Protocol*).
-6. **Risk Assessment (`TOOL_05`):** Documents risk factors (`Age >= 50`, chest pain, respiratory distress), critical alerts, advisory risk score, and insufficient-evidence flags for the missing vitals.
-7. **Report Generation (`TOOL_07`):** Generates an explainable report marked `validation_status = "pending_human_review"` and `proposed_priority = "requires_professional_assessment"`.
-8. **Human Validation Gate:** Execution pauses until a clinician reviews and validates the report.
+| Metric | Baseline pipeline | Agent |
+| :--- | ---: | ---: |
+| Missed urgent cases | 2 | **0** |
+| Urgent detection rate | 0.71 | **1.00** |
+| Questions asked | 0 | 6 |
+| Useful questions | 0 | 5 |
+| Tool calls per case | 6.43 | 7.57 |
+| Mean response time | 40.9 ms | 57.9 ms |
+| Mean vital completeness | 0.57 | **0.71** |
+| Reports verified | 7/7 | 7/7 |
+
+The two missed cases are urgent **only because the missing measurement was obtained**. The agent
+asked for blood pressure (82/50 mmHg) and respiratory rate (30/min) and then reassessed; the
+baseline never asked. These are scripted records, not a clinical trial.
 
 ---
 
-## Safety Controls & Clinical Guardrails
-
-- **Missing Data Is Never Treated as Normal:** Unprovided vital signs stay `None` throughout the pipeline and appear in `missing_information`.
-- **Escalation Independent of LLM:** `evaluate_clinical_guardrails()` in `backend/app/safety/clinical_guardrails.py` enforces deterministic thresholds (`SpO2 <= 92%`, `SBP < 90 mmHg`, `HR >= 130` or `<= 40`, chest pain + dyspnea, acute neurological keywords).
-- **Contradiction Detection:** `detect_clinical_contradictions()` checks for conflicts (e.g., patient denies fever while measured temperature indicates fever).
-- **Zero-Crash Tool Resilience:** Any tool exception is caught, recorded in `tool_trace` (`status="failed"`) and `errors`, and surfaced in `tool_failures` on the final report.
-- **Role-Based Validation & Audit Logs:** Only authorized clinical roles (`emergency_physician`, `triage_nurse`, `charge_nurse`, `attending_physician`, `clinician`) can submit HITL validation actions (`403 Forbidden` otherwise), and actions are recorded in `audit_sink` and `audit_logs`.
-
----
-
-## Human-in-the-Loop (HITL) Validation
-
-At `human_validation_node`, LangGraph's `interrupt()` suspends the encounter thread and awaits a clinician decision via `POST /api/triage/encounters/{encounter_id}/validate`:
-
-- **`Approve`**: Marks the report `approved` and persists the encounter (`TOOL_06`).
-- **`Modify`**: Updates `proposed_priority` to the clinician's `modified_priority`, marks `modified`, and persists.
-- **`Reject`**: Marks the report `rejected` with clinician notes and persists.
-- **`Request_additional_information`**: Merges newly supplied vitals/notes into `TriageState`, resets derived analyses, and **loops back to `orchestrator_node`** to re-run tools and safety guardrails with the updated clinical picture.
-
----
-
-## Project Structure
+## Project structure (core only)
 
 ```text
-Agent/
-├── .env.example
-├── .gitignore
-├── pytest.ini
-├── README.md
-├── backend/
-│   ├── requirements.txt                   # Core lightweight dependencies
-│   ├── requirements-nlp.txt               # Optional BioClinicalBERT / Transformers
-│   ├── requirements-imaging.txt           # Optional PyTorch / TorchXRayVision / MONAI / decoders
-│   ├── requirements-all-ai.txt            # Combined core + optional AI dependencies
-│   └── app/
-│       ├── main.py                        # FastAPI entrypoint & lifespan initialization
-│       ├── config.py                      # Pydantic settings (LLM, DB, RBAC, AI flags, PACS)
-│       ├── agents/
-│       │   ├── agent_state.py             # Typed LangGraph TriageState
-│       │   ├── agent_prompts.py           # Bounded orchestrator system prompt
-│       │   ├── workflow.py                # LangGraph nodes, conditional edges & HITL
-│       │   └── triage_agent.py            # EmergencyTriageAgent service wrapper
-│       ├── tools/                         # TOOL_01 through TOOL_08
-│       ├── services/
-│       │   ├── llm_service.py             # OpenAI / Gemini / Ollama / deterministic fallback
-│       │   ├── clinical_terminology_service.py # EN/FR Clinical NER + SNOMED-CT/ICD-10/RxNorm
-│       │   ├── clinical_bert_service.py   # Optional HuggingFace BioClinicalBERT NER
-│       │   ├── clinical_scores_service.py # Official RCP-NEWS2-2017 (Scale 1/2) & qSOFA
-│       │   ├── device_integration_service.py # HL7 FHIR R4 & HL7v2 ORU parsers
-│       │   ├── medical_imaging_service.py # PNG/JPEG/DICOM/CT/MRI preprocessing & DenseNet-121
-│       │   ├── pacs_service.py            # PACS DICOMweb client (QIDO-RS, WADO-RS, STOW-RS)
-│       │   ├── risk_model_service.py      # External validated risk model loader
-│       │   ├── embedding_service.py       # Hybrid Okapi BM25 + Biomedical Embeddings + RRF
-│       │   └── medical_protocol_service.py# Knowledge base loader & retriever
-│       ├── models/                        # Pydantic request/output/report schemas
-│       ├── database/                      # SQLAlchemy async engine, ORM, repository
-│       ├── api/                           # FastAPI routers (patients, triage, reports)
-│       └── safety/                        # Deterministic guardrails, validation, audit
-├── frontend/
-│   ├── package.json
-│   ├── vite.config.ts                     # Proxies /api, /ws, and /health to :8000
-│   └── src/
-│       ├── App.tsx
-│       ├── types.ts
-│       ├── api/client.ts
-│       ├── styles/                        # Blueprint design tokens & CSS grid workstation
-│       ├── pages/                         # Dashboard, PatientIntake, TriageResults, ClinicalReport, SystemActivity
-│       └── components/                    # Sidebar, TopHeader, PatientForm, VitalSignsPanel, AgentExecutionTrace, AlertPanel, ReportViewer, ui/
-├── knowledge_base/
-│   ├── approved_triage_protocols/         # Synthetic chest pain & respiratory protocols
-│   ├── clinical_guidelines/               # Synthetic sepsis screening guideline
-│   └── medical_reference_documents/       # Synthetic acute neuro/stroke reference
-├── scripts/
-│   └── train_risk_model.py                # External de-identified ED dataset calibration/training CLI
-└── tests/
-    ├── conftest.py
-    ├── test_agent_workflow.py             # P001 end-to-end, HITL loop, tool failure, API tests
-    ├── test_tool_selection.py             # Conditional routing & urgent imaging deferral
-    ├── test_nlp_tool.py                   # 10 negation cases, temporal, terminology, ClinicalBERT
-    ├── test_vital_signs.py                # Units, PALS/adult/pregnancy, RCP NEWS2, trends, FHIR/HL7v2
-    ├── test_image_tool.py                 # PNG/JPEG/DICOM/CT/MRI, DenseNet-121, upload, PACS
-    ├── test_rag.py                        # Hybrid BM25 + biomedical concept retrieval
-    ├── test_risk_assessment.py            # NEWS2/qSOFA, guardrails & missing-vitals handling
-    ├── test_safety.py                     # Guardrails, contradictions, RBAC
-    └── test_real_models_integration.py    # Non-mocked 4-mode workflow tests (ClinicalBERT + DenseNet-121)
+backend/app/
+├── main.py                         # FastAPI entrypoint
+├── config.py                       # Provider, agent mode, max follow-up questions
+├── agents/
+│   ├── workflow.py                 # Safety node, orchestrator, question node, verify, HITL
+│   ├── agent_observations.py       # What the agent knows + the choices it may take
+│   ├── agent_state.py              # TriageState
+│   ├── agent_prompts.py            # Bounded orchestrator prompt
+│   └── triage_agent.py             # Service wrapper (agent / baseline modes)
+├── safety/
+│   ├── clinical_guardrails.py      # Deterministic red-flag rules
+│   ├── data_validation.py          # Plausibility + contradiction detection
+│   ├── report_verifier.py          # Claim verification
+│   └── audit.py                    # Audit trail + role check
+├── services/
+│   ├── llm_service.py              # LLM decision + deterministic rule-based agent
+│   ├── clinical_terminology_service.py  # EN/FR NER, negation, terminology
+│   ├── clinical_scores_service.py  # RCP-NEWS2-2017, qSOFA
+│   ├── medical_protocol_service.py # Protocol index
+│   └── embedding_service.py        # Hybrid BM25 + embeddings + RRF
+├── tools/                          # TOOL_01, TOOL_02, TOOL_04, TOOL_05, TOOL_06, TOOL_07, TOOL_08
+├── models/                         # Pydantic schemas
+├── database/                       # Async SQLAlchemy
+└── api/                            # patients, triage, reports
+
+frontend/src/
+├── components/AgentDecisionTrace.tsx      # What it knew, chose and why + verification
+├── components/FollowUpQuestionCard.tsx    # Answer the agent's question
+├── pages/TriageResults.tsx                # Question, decision trace, evidence
+└── ...
+evaluation/
+├── run_agent_evaluation.py         # Agent vs baseline
+├── run_phase3_evaluation.py        # TOOL_01 and TOOL_02 checks
+└── results/
 ```
 
 ---
 
-## API Endpoints
+## API
 
-| Method & Path | Description |
+| Method & path | Description |
 | :--- | :--- |
-| `GET /health` | Prototype runtime status, active LLM mode, and indexed protocol passage count. |
-| `GET /api/patients/sample/p001` | Returns the synthetic `P001` intake payload for demonstration. |
-| `GET /api/patients/{patient_id}/history` | Retrieves prior stored encounters for a patient. |
-| `POST /api/triage/run` | Starts `EmergencyTriageAgent` workflow up to the HITL validation pause. |
-| `POST /api/triage/device-ingest` | Parses HL7 FHIR R4 Observations or HL7v2 ORU^R01 monitor feeds and runs triage. |
-| `POST /api/triage/upload-image` | Uploads PNG/JPEG/DICOM medical images with size/corruption checks and `TOOL_03` preprocessing. |
-| `POST /api/triage/encounters/{encounter_id}/validate` | Resumes the encounter with `Approve`, `Modify`, `Reject`, or `Request_additional_information`. |
-| `GET /api/triage/encounters` | Lists recent encounters for the monitoring dashboard. |
-| `GET /api/triage/encounters/{encounter_id}` | Returns live or persisted state for an encounter. |
-| `GET /api/triage/alerts` | Lists recent clinical escalation alerts dispatched by `TOOL_08`. |
-| `WS /api/triage/ws/alerts` | WebSocket endpoint streaming escalation alerts. |
-| `GET /api/reports/{encounter_id}` | Fetches the generated clinical triage report and trace. |
-| `GET /api/reports/{encounter_id}/audit` | Returns the encounter's audit trail events. |
+| `GET /health` | Runtime status, reasoning mode, indexed protocol count |
+| `GET /api/patients/sample/p001` | Synthetic P001 intake payload |
+| `GET /api/patients/{id}/history` | Prior stored encounters |
+| `POST /api/triage/run?mode=agent\|baseline` | Run until a follow-up question or the clinician checkpoint |
+| `POST /api/triage/encounters/{id}/answer` | Answer the open follow-up question; the agent reassesses |
+| `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information` |
+| `GET /api/triage/encounters` | Recent encounters |
+| `GET /api/triage/encounters/{id}` | Live or persisted encounter |
+| `GET /api/triage/alerts` | Escalation alerts |
+| `WS /api/triage/ws/alerts` | Alert stream |
+| `GET /api/reports/{id}` | Report and trace |
+| `GET /api/reports/{id}/audit` | Audit events |
 
 ---
 
-## Getting Started (Local Setup)
+## Run it
 
-### Prerequisites
-- **Python 3.11+** (verified on Python 3.14.2)
-- **Node.js 18+** and **npm** (verified on Node v22.13.0)
-
-### 1. Backend Setup
-
-**Lightweight Core Installation (works offline without downloading large ML weights):**
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-```
+.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --port 8000
 
-**Optional Heavyweight AI Models (CPU or CUDA):**
-- **ClinicalBERT NER (`samrawal/bert-base-uncased_clinical-ner`):**
-  ```powershell
-  .\.venv\Scripts\python.exe -m pip install -r backend\requirements-nlp.txt
-  ```
-- **Chest X-Ray DenseNet-121 (`densenet121-res224-all`) & DICOM decoders:**
-  ```powershell
-  .\.venv\Scripts\python.exe -m pip install -r backend\requirements-imaging.txt
-  ```
-- **All AI dependencies together:** `.\.venv\Scripts\python.exe -m pip install -r backend\requirements-all-ai.txt` *(for CUDA GPU, install the matching PyTorch CUDA wheel from https://pytorch.org/get-started/locally/ first)*.
-
-*(Optional)* Configure `.env` by copying `.env.example`:
-```ini
-AGENTIX_LLM_PROVIDER=auto
-AGENTIX_ENABLE_CLINICAL_BERT=false
-AGENTIX_CLINICAL_BERT_MODEL=samrawal/bert-base-uncased_clinical-ner
-AGENTIX_ENABLE_IMAGING_MODELS=false
-AGENTIX_IMAGING_CHECKPOINT=densenet121-res224-all
-# AGENTIX_PACS_DICOMWEB_URL=https://pacs.example.org/dicom-web
-```
-
-Start the FastAPI backend:
-```powershell
-.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --reload --port 8000
-```
-
-### 2. Frontend Setup
-```powershell
 cd frontend
 npm install
 npm run dev
 ```
-Open the Vite URL shown in the terminal (default `http://localhost:5173`). Vite automatically proxies `/api` and `/health` requests to `http://127.0.0.1:8000`.
+
+Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `127.0.0.1:8000`.
+
+### Demo path (the best one)
+
+1. **Patient Intake** → **Load Scenario P001** → **Run Triage Assessment**.
+2. The safety layer escalates `RED_FLAG_HYPOXEMIA` before the agent asks anything.
+3. The agent asks for **blood pressure** because chest pain has no blood pressure.
+4. Answer `96/64` → the agent re-runs vitals and red flags, then protocol search, risk and report.
+5. **Triage Results** shows the decision trace and the verification verdict.
+
+### Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+57 tests pass. 2 real-model tests skip when the optional `transformers`/`torch` weights are absent.
 
 ---
 
-## Running Tests & Frontend Build
+## Known limits
 
-### Backend Test Suite (`pytest`)
-```powershell
-.\.venv\Scripts\pytest.exe -v
-```
-Covers all **46** unit and integration tests across Clinical NER/negation/temporal/ClinicalBERT (`TOOL_01`), explicit units/RCP NEWS2/pediatric/pregnancy/trends/FHIR/HL7v2 (`TOOL_02`), PNG/JPEG/DICOM/CT/MRI/DenseNet-121/PACS (`TOOL_03`), hybrid BM25+biomedical RAG (`TOOL_04`), NEWS2/qSOFA risk scoring (`TOOL_05`), deterministic guardrails, FastAPI endpoints, and 4 real-model integration modes.
+- The protocol knowledge base is synthetic.
+- The LLM is optional. Without a key the deterministic rule-based agent decides, using the same
+  observations and the same options.
+- The evaluation uses 7 scripted cases. It shows agent behaviour, not clinical accuracy.
+- Missing data stays missing. The agent asks; it never fills a value itself.
+- Imaging, PACS, device feeds and an external ML risk model are future work.
 
-### Frontend Type-Check & Production Bundle
-```powershell
-cd frontend
-npm run build
-```
+## Full guides
+
+- [Full Project Report](docs/PROJECT_REPORT.md)
+- [Business Intelligence & User Guide](docs/USER_AND_BUSINESS_GUIDE.md)
+- [Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)
+- [Production Roadmap](docs/PRODUCTION_ROADMAP.md)
+- [Future Work — set aside from the core](docs/FUTURE_WORK.md)

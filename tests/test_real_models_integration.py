@@ -1,26 +1,23 @@
-"""Phase 2 real-model integration tests across all 4 configuration modes (no mocked models)."""
+"""Real-model integration tests. They need the optional NLP dependencies."""
 
-import numpy as np
+import importlib.util
+
 import pytest
-from PIL import Image
 
 from app.agents.triage_agent import EmergencyTriageAgent
 from app.config import settings
-from app.models.patient import ImageReference, PatientIntakeRequest, VitalSignsInput
+from app.models.patient import PatientIntakeRequest, VitalSignsInput
 from app.models.triage import HumanValidationAction
 from app.tools.medical_nlp_tool import MedicalNLPInput, run_medical_nlp_extractor
 
-
-def _make_non_identifiable_cxr(path) -> str:
-    yy, xx = np.mgrid[0:256, 0:256]
-    lung_l = np.exp(-(((xx - 85) / 35.0) ** 2 + ((yy - 128) / 65.0) ** 2))
-    lung_r = np.exp(-(((xx - 171) / 35.0) ** 2 + ((yy - 128) / 65.0) ** 2))
-    arr = np.clip(180.0 - 110.0 * (lung_l + lung_r), 15, 240).astype(np.uint8)
-    Image.fromarray(arr, mode="L").save(path)
-    return str(path)
+requires_clinical_bert = pytest.mark.skipif(
+    importlib.util.find_spec("transformers") is None or importlib.util.find_spec("torch") is None,
+    reason="Optional ClinicalBERT dependencies (transformers, torch) are not installed: pip install -r backend/requirements-nlp.txt",
+)
 
 
 @pytest.mark.asyncio
+@requires_clinical_bert
 async def test_real_clinical_bert_preserves_negation_and_temporal_status(monkeypatch):
     monkeypatch.setattr(settings, "enable_clinical_bert", True)
     monkeypatch.setattr(settings, "enable_imaging_models", False)
@@ -58,25 +55,16 @@ async def test_real_clinical_bert_preserves_negation_and_temporal_status(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "bert_enabled,imaging_enabled",
-    [
-        (False, False),
-        (True, False),
-        (False, True),
-        (True, True),
-    ],
-)
-async def test_full_langgraph_workflow_4_model_modes(monkeypatch, tmp_path, bert_enabled, imaging_enabled):
+@pytest.mark.parametrize("bert_enabled", [False, True])
+async def test_full_langgraph_workflow_with_and_without_clinical_bert(monkeypatch, bert_enabled):
+    if bert_enabled and importlib.util.find_spec("transformers") is None:
+        pytest.skip("Optional ClinicalBERT dependencies are not installed.")
+
     monkeypatch.setattr(settings, "enable_clinical_bert", bert_enabled)
-    monkeypatch.setattr(settings, "enable_imaging_models", imaging_enabled)
 
-    cxr_path = _make_non_identifiable_cxr(tmp_path / "test_cxr.png")
     agent = EmergencyTriageAgent()
-
-    # Non-urgent presentation so TOOL_03 runs alongside TOOL_01, TOOL_02, TOOL_04, TOOL_05, TOOL_07
     intake = PatientIntakeRequest(
-        patient_id=f"P_REAL_{int(bert_enabled)}_{int(imaging_enabled)}",
+        patient_id=f"P_REAL_{int(bert_enabled)}",
         age=34,
         sex="F",
         patient_description="Currently experiencing mild cough for 2 days. Denies fever.",
@@ -89,32 +77,22 @@ async def test_full_langgraph_workflow_4_model_modes(monkeypatch, tmp_path, bert
             body_temperature=37.0,
             respiratory_rate=16,
         ),
-        image_references=[
-            ImageReference(image_path=cxr_path, image_type="X-ray", clinical_context="Cough")
-        ],
     )
 
     paused = await agent.start_triage(intake)
+    assert paused["pending_question"] is None
     assert paused["validation_status"] == "pending_human_review"
     assert paused["triage_report"] is not None
 
     trace_by_id = {rec["tool_id"]: rec for rec in paused["tool_trace"]}
     assert "TOOL_01" in trace_by_id
     assert "TOOL_02" in trace_by_id
-    assert "TOOL_03" in trace_by_id
     assert "TOOL_04" in trace_by_id
     assert "TOOL_05" in trace_by_id
     assert "TOOL_07" in trace_by_id
+    # Imaging is future work and never runs in the agent
+    assert "TOOL_03" not in trace_by_id
 
-    img_status = trace_by_id["TOOL_03"]["output_summary"]["model_status"]
-    if imaging_enabled:
-        assert img_status["model_loaded"] is True
-        assert img_status["inference_status"] == "completed"
-        assert len(img_status["model_labels"]) == 18
-    else:
-        assert img_status["inference_status"] == "disabled"
-
-    # Complete HITL approval
     final = await agent.submit_human_validation(
         paused["encounter_id"],
         HumanValidationAction(

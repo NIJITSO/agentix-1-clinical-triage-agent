@@ -1,5 +1,7 @@
 # Agentix_1 — Business Intelligence, User Guide & Use Cases
 
+> **Scope note (current):** the agent asks follow-up questions, and every decision is visible in the app. Imaging, PACS, device ingestion and an external ML risk model are **future work** and are not part of the demo. See [Future Work](FUTURE_WORK.md).
+
 [← Back to Main README](../README.md) | [Tools Reference (`TOOL_01`–`TOOL_08`)](TOOLS_REFERENCE.md) | [Production Roadmap →](PRODUCTION_ROADMAP.md)
 
 > **Clinical Safety & Prototype Notice:**  
