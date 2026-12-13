@@ -1,6 +1,9 @@
 """Patient history and authorized intake record routes."""
 
 import json
+from pathlib import Path
+from typing import Any, Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,3 +68,122 @@ async def get_sample_p001_scenario() -> dict:
         },
         "image_references": [],
     }
+
+
+# ---------------------------------------------------------------------------
+# Pre-defined test scenarios (loaded from the synthetic test suite JSON).
+# ---------------------------------------------------------------------------
+
+_SCENARIO_FILE = Path(__file__).resolve().parent.parent / "data" / "patient_scenarios.json"
+_SCENARIO_CACHE: Optional[dict[str, Any]] = None
+
+
+def _load_scenarios_raw() -> dict[str, Any]:
+    global _SCENARIO_CACHE
+    if _SCENARIO_CACHE is None:
+        with open(_SCENARIO_FILE, encoding="utf-8") as handle:
+            _SCENARIO_CACHE = json.load(handle)
+    return _SCENARIO_CACHE
+
+
+def _vitals_to_payload(vitals: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "age": vitals.get("age_years") if "age_years" in vitals else None,
+        "heart_rate": vitals.get("heart_rate_bpm"),
+        "oxygen_saturation": vitals.get("oxygen_saturation_spo2_percent"),
+        "blood_pressure_systolic": vitals.get("systolic_bp_mmhg"),
+        "blood_pressure_diastolic": vitals.get("diastolic_bp_mmhg"),
+        "body_temperature": vitals.get("temperature_celsius"),
+        "respiratory_rate": vitals.get("respiratory_rate_per_min"),
+    }
+
+
+def _normalize_scenario(entry: dict[str, Any], variant: str = "single") -> dict[str, Any]:
+    """Convert one raw scenario entry into a PatientIntakePayload-shaped dict."""
+    if variant == "baseline":
+        block = entry["baseline"]
+        patient_id = entry["patient_id"]
+        vitals_raw = block["vital_signs"]
+        narrative = block["narrative"]
+        symptoms = block["reported_symptoms"]
+        history = block.get("medical_history_allergies_medications", "") or ""
+        notes = ""
+    elif variant == "deterioration":
+        block = entry["deterioration_reassessment"]
+        patient_id = block.get("same_patient_id", entry["patient_id"])
+        base_vitals = dict(entry["baseline"]["vital_signs"])
+        base_vitals.update(block.get("change_only", {}) or {})
+        vitals_raw = base_vitals
+        narrative = block.get("updated_narrative", entry["baseline"]["narrative"])
+        symptoms = entry["baseline"]["reported_symptoms"]
+        history = entry["baseline"].get("medical_history_allergies_medications", "") or ""
+        notes = ""
+    else:
+        patient_id = entry["patient_id"]
+        vitals_raw = entry["vital_signs"]
+        narrative = entry["narrative"]
+        symptoms = entry["reported_symptoms"]
+        history = entry.get("medical_history_allergies_medications", "") or ""
+        notes = entry.get("triage_clinician_notes", "") or ""
+
+    patient = entry["patient"]
+    sex_map = {"Male": "M", "Female": "F"}
+    age = patient["age_years"]
+    vitals = _vitals_to_payload(vitals_raw)
+    vitals["age"] = age
+
+    return {
+        "patient_id": patient_id,
+        "age": age,
+        "sex": sex_map.get(patient["sex"], "Unknown"),
+        "patient_description": narrative,
+        "clinical_notes": notes,
+        "reported_symptoms": list(symptoms),
+        "medical_history": history,
+        "vital_signs": vitals,
+        "image_references": [],
+    }
+
+
+def _scenario_descriptors() -> list[dict[str, str]]:
+    raw = _load_scenarios_raw()
+    out: list[dict[str, str]] = []
+    for entry in raw["patients"]:
+        pid = entry["patient_id"]
+        name = entry["test_name"]
+        if "baseline" in entry and "deterioration_reassessment" in entry:
+            out.append({"id": f"{pid}-baseline", "patient_id": pid, "label": f"{pid} - {name} (baseline)"})
+            out.append({"id": f"{pid}-deterioration", "patient_id": pid, "label": f"{pid} - {name} (deterioration)"})
+        else:
+            out.append({"id": pid, "patient_id": pid, "label": f"{pid} - {name}"})
+    return out
+
+
+def _find_entry(scenario_id: str) -> tuple[dict[str, Any], str]:
+    raw = _load_scenarios_raw()
+    for entry in raw["patients"]:
+        pid = entry["patient_id"]
+        if "baseline" in entry and "deterioration_reassessment" in entry:
+            if scenario_id == f"{pid}-baseline":
+                return entry, "baseline"
+            if scenario_id == f"{pid}-deterioration":
+                return entry, "deterioration"
+        elif scenario_id == pid:
+            return entry, "single"
+    raise KeyError(scenario_id)
+
+
+@router.get("/scenarios")
+async def list_scenarios() -> dict:
+    """List the pre-defined synthetic test scenarios available for intake."""
+    return {"scenarios": _scenario_descriptors()}
+
+
+@router.get("/scenarios/{scenario_id}")
+async def get_scenario(scenario_id: str) -> dict:
+    """Return one pre-defined scenario as a ready-to-run intake payload."""
+    try:
+        entry, variant = _find_entry(scenario_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.") from exc
+    return _normalize_scenario(entry, variant)

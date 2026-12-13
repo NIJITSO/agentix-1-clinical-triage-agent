@@ -33,7 +33,7 @@ export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
 
       <PatientForm
         submitting={live.running}
-        onLoadP001={() => apiClient.getSampleP001()}
+        onLoadScenario={(id) => apiClient.getScenario(id)}
         onSubmit={handleSubmit}
       />
 

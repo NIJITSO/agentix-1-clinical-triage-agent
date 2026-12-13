@@ -91,6 +91,16 @@ export const apiClient = {
 
   getSampleP001: () => requestJson<PatientIntakePayload>('/api/patients/sample/p001'),
 
+  listScenarios: () =>
+    requestJson<{ scenarios: { id: string; patient_id: string; label: string }[] }>(
+      '/api/patients/scenarios',
+    ),
+
+  getScenario: (scenarioId: string) =>
+    requestJson<PatientIntakePayload>(
+      `/api/patients/scenarios/${encodeURIComponent(scenarioId)}`,
+    ),
+
   uploadImage: async (file: File, imageType: ImageReference['image_type']) => {
     const form = new FormData();
     form.append('file', file);

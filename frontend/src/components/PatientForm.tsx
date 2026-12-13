@@ -1,13 +1,19 @@
-import React, { useState } from 'react';
-import { Paperclip, Play, RotateCcw, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Paperclip, Play, RotateCcw } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { ImageReference, PatientIntakePayload, VitalSignsInput } from '../types';
 import { VitalSignsPanel } from './VitalSignsPanel';
 
+interface ScenarioOption {
+  id: string;
+  patient_id: string;
+  label: string;
+}
+
 interface PatientFormProps {
   initialData?: PatientIntakePayload;
   submitting: boolean;
-  onLoadP001: () => Promise<PatientIntakePayload>;
+  onLoadScenario: (scenarioId: string) => Promise<PatientIntakePayload>;
   onSubmit: (payload: PatientIntakePayload) => Promise<void>;
 }
 
@@ -24,7 +30,7 @@ const EMPTY_VITALS: VitalSignsInput = {
 export const PatientForm: React.FC<PatientFormProps> = ({
   initialData,
   submitting,
-  onLoadP001,
+  onLoadScenario,
   onSubmit,
 }) => {
   const [patientId, setPatientId] = useState(initialData?.patient_id ?? 'P001');
@@ -43,7 +49,16 @@ export const PatientForm: React.FC<PatientFormProps> = ({
   );
 
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [scenarios, setScenarios] = useState<ScenarioOption[]>([]);
+  const [selectedScenario, setSelectedScenario] = useState<string>('');
   const [imageRef, setImageRef] = useState<ImageReference | null>(null);
+
+  useEffect(() => {
+    apiClient
+      .listScenarios()
+      .then((result) => setScenarios(result.scenarios))
+      .catch(() => setScenarios([]));
+  }, []);
   const [imageType, setImageType] = useState<ImageReference['image_type']>('X-ray');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
@@ -69,9 +84,11 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     }
   };
 
-  const handleLoadSample = async () => {
+  const handleLoadScenario = async (scenarioId: string) => {
+    if (!scenarioId) return;
     setValidationError(null);
-    const sample = await onLoadP001();
+    setSelectedScenario(scenarioId);
+    const sample = await onLoadScenario(scenarioId);
     setPatientId(sample.patient_id);
     setAge(sample.age);
     setSex(sample.sex ?? 'M');
@@ -150,10 +167,22 @@ export const PatientForm: React.FC<PatientFormProps> = ({
           <h2 id="patient-identity-heading" className="panel-title">
             Patient & Encounter Context
           </h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-sm" onClick={handleLoadSample}>
-              <Sparkles size={13} /> Load Scenario P001
-            </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="select"
+              value={selectedScenario}
+              onChange={(e) => void handleLoadScenario(e.target.value)}
+              disabled={submitting}
+              aria-label="Load a pre-defined scenario"
+              style={{ minWidth: 260 }}
+            >
+              <option value="">Load a scenario...</option>
+              {scenarios.map((scenario) => (
+                <option key={scenario.id} value={scenario.id}>
+                  {scenario.label}
+                </option>
+              ))}
+            </select>
             <button type="button" className="btn btn-sm" onClick={handleClear}>
               <RotateCcw size={13} /> Clear Form
             </button>

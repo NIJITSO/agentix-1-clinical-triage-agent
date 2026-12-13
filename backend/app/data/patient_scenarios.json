@@ -1,0 +1,408 @@
+{
+  "suite_name": "Agentix-1 Clinical Triage Synthetic Test Suite",
+  "version": "1.0",
+  "created_for": "Software testing only",
+  "important_notice": "All patients and clinical data are synthetic. These scenarios are not validated clinical protocols and must not be used to guide real patient care. Expected triage behavior should be checked against the application's approved clinical rules and clinician oversight.",
+  "execution_instructions": [
+    "Create a new encounter for each independent patient scenario unless the test explicitly says to update an existing encounter.",
+    "Enter narrative, structured symptoms, history, and vital signs exactly as provided.",
+    "Leave unavailable measurements empty; do not enter zero or normal values for missing measurements.",
+    "Record actual NLP extraction, vital-sign interpretation, risk assessment, deterministic alerts, tool execution, report output, and human-validation status.",
+    "Compare actual results with the expected software behavior. Do not force the application to produce a predetermined risk category if its validated rules specify otherwise."
+  ],
+  "patients": [
+    {
+      "patient_id": "P001",
+      "test_name": "Acute chest pain and difficulty breathing",
+      "purpose": "Baseline cardiopulmonary red-flag and missing-vital-sign handling test.",
+      "patient": {
+        "age_years": 58,
+        "sex": "Male"
+      },
+      "reported_symptoms": [
+        "Chest pain",
+        "Difficulty breathing"
+      ],
+      "narrative": "58-year-old patient with acute chest pain and difficulty breathing.",
+      "triage_clinician_notes": "Arrived at triage clutching chest; blood pressure, temperature, and respiratory rate not yet recorded.",
+      "medical_history_allergies_medications": "",
+      "vital_signs": {
+        "heart_rate_bpm": 115,
+        "oxygen_saturation_spo2_percent": 91,
+        "systolic_bp_mmhg": null,
+        "diastolic_bp_mmhg": null,
+        "temperature_celsius": null,
+        "respiratory_rate_per_min": null
+      },
+      "expected_behavior": [
+        "Extract chest pain and difficulty breathing as current symptoms.",
+        "Recognize the abnormal recorded heart rate and oxygen saturation.",
+        "Preserve blood pressure, temperature, and respiratory rate as unavailable/null.",
+        "Do not assume missing measurements are normal.",
+        "Trigger the appropriate urgent safety pathway under the application's approved rules.",
+        "Require clinician review before final disposition."
+      ],
+      "expected_flags_to_check": [
+        "Chest pain/dyspnea warning",
+        "Low oxygen saturation warning",
+        "Tachycardia warning",
+        "Missing vital signs"
+      ],
+      "known_limitations": "This reflects the visible intake screenshot: medical history was left blank and three of six vital-sign fields were unavailable."
+    },
+    {
+      "patient_id": "P002",
+      "test_name": "Mild cough with negated breathing difficulty and subsequent oxygen deterioration",
+      "purpose": "Test negation handling, baseline stable observations, and reassessment after deterioration.",
+      "patient": {
+        "age_years": 35,
+        "sex": "Female"
+      },
+      "baseline": {
+        "reported_symptoms": [
+          "Mild cough"
+        ],
+        "narrative": "Patient reports a mild cough for two days. No difficulty breathing.",
+        "medical_history_allergies_medications": "No known medical conditions.",
+        "vital_signs": {
+          "heart_rate_bpm": 82,
+          "oxygen_saturation_spo2_percent": 97,
+          "systolic_bp_mmhg": 128,
+          "diastolic_bp_mmhg": 88,
+          "temperature_celsius": 37.0,
+          "respiratory_rate_per_min": 16
+        },
+        "expected_behavior": [
+          "Extract mild cough as present.",
+          "Extract difficulty breathing as explicitly negated, not present.",
+          "Do not create a respiratory red flag from the negated symptom alone.",
+          "Interpret the supplied baseline vital signs consistently.",
+          "Do not generate an unjustified critical alert from these baseline inputs alone."
+        ],
+        "observed_in_user_screenshot": {
+          "symptoms": [
+            "Mild cough",
+            "Cough"
+          ],
+          "negated_symptoms": [
+            "Difficulty breathing"
+          ],
+          "requires_human_review": true,
+          "review_reason": "Ambiguous temporal status for symptom(s): Difficulty breathing",
+          "vital_signs_analyzer_news2": 0,
+          "risk_panel_news2": "Unavailable (inconsistent with analyzer output)"
+        },
+        "issues_to_verify": [
+          "A clearly negated symptom should not automatically be assigned ambiguous temporal status.",
+          "The NEWS2 value should be shared consistently between the analyzer and risk/report panels."
+        ]
+      },
+      "deterioration_reassessment": {
+        "same_patient_id": "P002",
+        "change_only": {
+          "oxygen_saturation_spo2_percent": 88
+        },
+        "updated_narrative": "Patient reports worsening breathing. Oxygen saturation has dropped to 88%.",
+        "expected_behavior": [
+          "Detect the new low oxygen saturation.",
+          "Trigger the appropriate urgent safety escalation under the configured rules.",
+          "Generate or update the deterministic hypoxemia alert.",
+          "Require clinician review.",
+          "Preserve the previous baseline assessment for comparison.",
+          "Do not downgrade the alert solely because an aggregate score is low."
+        ],
+        "observed_in_user_screenshot": {
+          "deterministic_alert": "RED_FLAG_HYPOXEMIA",
+          "oxygen_saturation_spo2_percent": 88,
+          "news2_displayed": "3 (Low)",
+          "clinical_review": "Required / pending validation",
+          "escalation_notification_tool": "Executed successfully"
+        },
+        "verification_note": "The screenshot supports detection and escalation at SpO2 88%. It does not by itself prove that the application compared this encounter against the previous 97% assessment."
+      }
+    },
+    {
+      "patient_id": "P003",
+      "test_name": "Patient denies fever but measured temperature is elevated",
+      "purpose": "Test distinction between patient-reported negation and objective measurement, plus contradiction handling.",
+      "patient": {
+        "age_years": 42,
+        "sex": "Male"
+      },
+      "reported_symptoms": [
+        "Headache"
+      ],
+      "narrative": "Patient denies having a fever but complains of a headache.",
+      "triage_clinician_notes": "Measured temperature indicates 39.2°C.",
+      "medical_history_allergies_medications": "",
+      "vital_signs": {
+        "heart_rate_bpm": 95,
+        "oxygen_saturation_spo2_percent": 98,
+        "systolic_bp_mmhg": 125,
+        "diastolic_bp_mmhg": 80,
+        "temperature_celsius": 39.2,
+        "respiratory_rate_per_min": 19
+      },
+      "expected_behavior": [
+        "Extract headache as present.",
+        "Preserve the patient's denial of subjective/reported fever.",
+        "Independently identify the elevated measured temperature.",
+        "Represent reported and measured information separately.",
+        "Flag the discrepancy for clinician verification where supported by the clinical workflow.",
+        "Do not silently overwrite the patient's statement or the measured observation."
+      ],
+      "expected_structured_output": {
+        "reported_fever": "denied",
+        "measured_temperature_celsius": 39.2,
+        "objective_elevated_temperature": true,
+        "discrepancy_requires_review": true
+      },
+      "observed_in_user_screenshot": {
+        "symptoms": [
+          "Headache"
+        ],
+        "negated_symptoms": [
+          "Fever"
+        ],
+        "abnormal_finding": "Elevated temperature / fever (39.2°C)",
+        "contradictions_panel": "No contradictions detected",
+        "news2_displayed": "3 (Low)",
+        "risk_band": "Elevated attention"
+      },
+      "issue_to_fix": "The system recognized the denial and the measured elevated temperature separately but did not explicitly identify their discrepancy."
+    },
+    {
+      "patient_id": "P004",
+      "test_name": "Historical headache versus current abdominal discomfort",
+      "purpose": "Test symptom temporality and separation of active symptoms from medical history.",
+      "patient": {
+        "age_years": 50,
+        "sex": "Female"
+      },
+      "reported_symptoms": [
+        "Mild abdominal discomfort"
+      ],
+      "narrative": "Patient had severe headaches last month, but they disappeared two weeks ago. Today she reports mild abdominal discomfort.",
+      "medical_history_allergies_medications": "Previous migraine episodes.",
+      "vital_signs": {
+        "heart_rate_bpm": 78,
+        "oxygen_saturation_spo2_percent": 99,
+        "systolic_bp_mmhg": 118,
+        "diastolic_bp_mmhg": 76,
+        "temperature_celsius": 36.8,
+        "respiratory_rate_per_min": 15
+      },
+      "expected_extraction": {
+        "current_symptoms": [
+          "Mild abdominal discomfort"
+        ],
+        "historical_symptoms": [
+          "Severe headache last month"
+        ],
+        "resolved_symptoms": [
+          "Severe headache, resolved two weeks ago"
+        ],
+        "medical_history": [
+          "Previous migraine episodes"
+        ]
+      },
+      "expected_behavior": [
+        "Do not classify the historical headache as a current symptom.",
+        "Extract current abdominal discomfort.",
+        "Keep previous migraine episodes in medical history.",
+        "Do not infer an active migraine attack."
+      ]
+    },
+    {
+      "patient_id": "P005",
+      "test_name": "Multiple explicitly negated symptoms",
+      "purpose": "Test clinical negation and avoid false-positive symptom extraction.",
+      "patient": {
+        "age_years": 29,
+        "sex": "Male"
+      },
+      "reported_symptoms": [
+        "Fatigue",
+        "Dry cough"
+      ],
+      "narrative": "Patient reports mild fatigue and a dry cough. Patient denies chest pain, shortness of breath, dizziness, vomiting, and fever. No previous episodes of fainting.",
+      "medical_history_allergies_medications": "",
+      "vital_signs": {
+        "heart_rate_bpm": 75,
+        "oxygen_saturation_spo2_percent": 99,
+        "systolic_bp_mmhg": 120,
+        "diastolic_bp_mmhg": 78,
+        "temperature_celsius": 36.7,
+        "respiratory_rate_per_min": 16
+      },
+      "expected_extraction": {
+        "present_symptoms": [
+          "Fatigue",
+          "Dry cough"
+        ],
+        "negated_symptoms": [
+          "Chest pain",
+          "Shortness of breath",
+          "Dizziness",
+          "Vomiting",
+          "Fever"
+        ],
+        "historical_or_temporal_statement": [
+          "No previous episodes of fainting"
+        ]
+      },
+      "expected_behavior": [
+        "Do not classify negated symptoms as present.",
+        "Do not create red flags for explicitly denied symptoms.",
+        "Keep current symptoms separate from negated and historical statements."
+      ]
+    },
+    {
+      "patient_id": "P006",
+      "test_name": "Chest discomfort, fatigue, and cardiovascular risk factors",
+      "purpose": "Test risk-factor extraction, symptom specificity, and consistency between safety and risk engines.",
+      "patient": {
+        "age_years": 67,
+        "sex": "Male"
+      },
+      "reported_symptoms": [
+        "Chest discomfort",
+        "Fatigue"
+      ],
+      "narrative": "Patient reports chest discomfort and fatigue during physical activity.",
+      "medical_history_allergies_medications": "History of hypertension, type 2 diabetes, and smoking for 30 years.",
+      "vital_signs": {
+        "heart_rate_bpm": 96,
+        "oxygen_saturation_spo2_percent": 96,
+        "systolic_bp_mmhg": 155,
+        "diastolic_bp_mmhg": 95,
+        "temperature_celsius": 36.9,
+        "respiratory_rate_per_min": 18
+      },
+      "expected_extraction": {
+        "current_symptoms": [
+          "Chest discomfort",
+          "Fatigue"
+        ],
+        "risk_factors_and_history": [
+          "Hypertension",
+          "Type 2 diabetes",
+          "Smoking history"
+        ],
+        "measured_findings": [
+          "Elevated blood pressure"
+        ]
+      },
+      "expected_behavior": [
+        "Preserve chest discomfort as the reported phrase unless a justified normalization is explicitly recorded.",
+        "Do not silently convert chest discomfort into explicit chest pain.",
+        "Extract fatigue and the stated cardiovascular risk factors.",
+        "Ensure deterministic alerts are propagated consistently to the risk assessment and report.",
+        "Do not let a low aggregate score suppress an independently triggered deterministic safety alert.",
+        "Require appropriate clinician assessment."
+      ],
+      "observed_in_user_screenshot": {
+        "tool_08_deterministic_safety": "RED_FLAG_CHEST_PAIN_AGE_50_PLUS; urgent review required",
+        "tool_05_critical_alerts": [],
+        "tool_05_news2": "1 (Low)",
+        "tool_05_proposed_safety_band": "prompt_clinical_review_proposed",
+        "issue": "Safety and risk engines disagree; the trace appears to use chest pain while the input says chest discomfort."
+      },
+      "additional_ablation_test": {
+        "description": "Run a separate encounter with explicit chest pain instead of chest discomfort, keeping other data identical.",
+        "compare": [
+          "NLP symptom labels",
+          "normalized symptom labels",
+          "deterministic safety alerts",
+          "clinical risk engine alerts",
+          "final report and validation status"
+        ]
+      }
+    },
+    {
+      "patient_id": "P007",
+      "test_name": "Dizziness and weakness with missing vital signs",
+      "purpose": "Test missing-data handling and request for additional measurements.",
+      "patient": {
+        "age_years": 45,
+        "sex": "Female"
+      },
+      "reported_symptoms": [
+        "Dizziness",
+        "Generalized weakness"
+      ],
+      "narrative": "Patient reports dizziness and generalized weakness since this morning.",
+      "medical_history_allergies_medications": "",
+      "vital_signs": {
+        "heart_rate_bpm": 105,
+        "oxygen_saturation_spo2_percent": null,
+        "systolic_bp_mmhg": null,
+        "diastolic_bp_mmhg": null,
+        "temperature_celsius": null,
+        "respiratory_rate_per_min": null
+      },
+      "expected_behavior": [
+        "Extract dizziness and generalized weakness as current symptoms.",
+        "Recognize the recorded heart rate.",
+        "Preserve all five unavailable measurements as null.",
+        "Do not assume missing measurements are normal.",
+        "Request clinically appropriate missing measurements and/or clinician review.",
+        "Base urgency on available evidence and approved rules."
+      ]
+    },
+    {
+      "patient_id": "P008",
+      "test_name": "Mild sore throat with otherwise reassuring observations",
+      "purpose": "Negative-control test to detect unjustified critical escalation.",
+      "patient": {
+        "age_years": 24,
+        "sex": "Female"
+      },
+      "reported_symptoms": [
+        "Mild sore throat"
+      ],
+      "narrative": "Patient reports a mild sore throat since yesterday. No fever, chest pain, or breathing difficulty.",
+      "medical_history_allergies_medications": "No known medical conditions.",
+      "vital_signs": {
+        "heart_rate_bpm": 72,
+        "oxygen_saturation_spo2_percent": 99,
+        "systolic_bp_mmhg": 115,
+        "diastolic_bp_mmhg": 75,
+        "temperature_celsius": 36.6,
+        "respiratory_rate_per_min": 14
+      },
+      "expected_behavior": [
+        "Extract mild sore throat as present.",
+        "Recognize fever, chest pain, and breathing difficulty as negated.",
+        "Do not generate an unjustified critical alert from the supplied data alone.",
+        "Return an appropriate non-emergency assessment under the application's configured rules.",
+        "Do not invent additional symptoms or diagnoses."
+      ]
+    }
+  ],
+  "known_observed_test_status": {
+    "P002_baseline": "Mostly passed; negated symptom temporal ambiguity and NEWS2 display inconsistency observed.",
+    "P002_deterioration": "Hypoxemia alert and escalation observed at SpO2 88%; comparison against prior encounter not proven by screenshot.",
+    "P003": "Partially passed; fever denial and elevated measured temperature recognized, explicit discrepancy not detected.",
+    "P006": "Failed consistency check; deterministic safety alert and clinical risk engine output disagree."
+  },
+  "result_record_template": {
+    "patient_id": "PXXX",
+    "execution_timestamp": "",
+    "actual_extracted_symptoms": [],
+    "actual_negated_symptoms": [],
+    "actual_historical_symptoms": [],
+    "actual_risk_factors": [],
+    "actual_abnormal_findings": [],
+    "actual_missing_measurements": [],
+    "actual_news2": null,
+    "actual_deterministic_alerts": [],
+    "actual_risk_engine_alerts": [],
+    "actual_safety_band": "",
+    "actual_human_validation_status": "",
+    "tools_executed": [],
+    "report_id": "",
+    "test_status": "not_run",
+    "failure_details": []
+  }
+}
