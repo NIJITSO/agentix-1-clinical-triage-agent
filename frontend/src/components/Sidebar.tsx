@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  Boxes,
   ClipboardPlus,
   FileText,
   LayoutGrid,
@@ -10,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { HealthStatus } from '../types';
 
-export type NavRoute = 'dashboard' | 'intake' | 'results' | 'report' | 'activity';
+export type NavRoute = 'dashboard' | 'intake' | 'results' | 'report' | 'models' | 'activity';
 
 interface SidebarProps {
   activeRoute: NavRoute;
@@ -42,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'intake', label: 'Patient Intake', icon: <ClipboardPlus size={15} /> },
     { id: 'results', label: 'Triage Results', icon: <Activity size={15} /> },
     { id: 'report', label: 'Clinical Reports', icon: <FileText size={15} /> },
+    { id: 'models', label: 'Model Stack', icon: <Boxes size={15} /> },
     {
       id: 'activity',
       label: 'System Activity',
@@ -116,6 +118,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="status-row">
             <span>Reasoning Mode</span>
             <span className="mono">{health?.llm_mode ?? 'unknown'}</span>
+          </div>
+          <div className="status-row">
+            <span>Tool Link</span>
+            <span className="mono">{health?.mcp_enabled ? 'MCP' : 'DIRECT'}</span>
           </div>
           <div className="status-row">
             <span>Protocol Chunks</span>

@@ -17,6 +17,7 @@ const ROUTE_TITLES: Record<NavRoute, string> = {
   intake: 'Patient Intake',
   results: 'Triage Results',
   report: 'Clinical Reports',
+  models: 'Model Stack',
   activity: 'System Activity',
 };
 

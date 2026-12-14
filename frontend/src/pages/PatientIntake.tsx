@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { apiClient } from '../api/client';
 import { PatientForm } from '../components/PatientForm';
 import { RunProgressPanel } from '../components/RunProgressPanel';
@@ -12,6 +12,7 @@ interface PatientIntakeProps {
 
 export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
   const live = useLiveRun<TriageEncounterResult>();
+  const [autoRun, setAutoRun] = useState(true);
 
   const handleSubmit = async (payload: PatientIntakePayload) => {
     const result = await live.run((onEvent) => apiClient.runTriageStream(payload, onEvent));
@@ -31,8 +32,24 @@ export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
 
       {live.error && <ErrorBanner title="Triage Workflow Execution Error" message={live.error} />}
 
+      <div className="panel-blueprint" style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 }}>
+          <input
+            type="checkbox"
+            checked={autoRun}
+            onChange={(e) => setAutoRun(e.target.checked)}
+            disabled={live.running}
+          />
+          Autonomous run: start the agent as soon as a scenario is loaded
+        </label>
+        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+          The local LLM chooses every tool. The safety layer still runs first.
+        </span>
+      </div>
+
       <PatientForm
         submitting={live.running}
+        autoRunOnScenario={autoRun}
         onLoadScenario={(id) => apiClient.getScenario(id)}
         onSubmit={handleSubmit}
       />

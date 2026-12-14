@@ -11,8 +11,13 @@ from app.models.triage import HumanValidationAction
 from app.tools.medical_nlp_tool import MedicalNLPInput, run_medical_nlp_extractor
 
 requires_clinical_bert = pytest.mark.skipif(
-    importlib.util.find_spec("transformers") is None or importlib.util.find_spec("torch") is None,
-    reason="Optional ClinicalBERT dependencies (transformers, torch) are not installed: pip install -r backend/requirements-nlp.txt",
+    not settings.enable_local_models
+    or importlib.util.find_spec("transformers") is None
+    or importlib.util.find_spec("torch") is None,
+    reason=(
+        "Real-model test: set AGENTIX_ENABLE_LOCAL_MODELS=true and install transformers/torch "
+        "(backend/requirements-nlp.txt) to run it against pretrained weights."
+    ),
 )
 
 

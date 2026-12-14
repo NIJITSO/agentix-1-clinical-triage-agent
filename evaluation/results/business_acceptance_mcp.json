@@ -1,0 +1,719 @@
+{
+  "health": {
+    "status": "ok",
+    "app_name": "Agentix_1 Emergency Triage Clinical Decision Support",
+    "version": "0.1.0-prototype",
+    "llm_mode": "hf",
+    "mcp_enabled": true,
+    "indexed_protocol_chunks": 19,
+    "disclaimer": "CLINICAL DECISION-SUPPORT PROTOTYPE ONLY. Does not replace qualified clinical judgment or establish an autonomous diagnosis or triage priority."
+  },
+  "mcp": {
+    "enabled": true,
+    "connected": true,
+    "transport": "stdio",
+    "server": "C:\\Users\\BADR\\Documents\\GitHub\\agentix-1-clinical-triage-agent\\backend\\mcp_server.py",
+    "tools": [
+      "medical_nlp_extractor",
+      "vital_signs_analyzer",
+      "medical_image_analyzer",
+      "medical_knowledge_retrieval",
+      "clinical_risk_assessment",
+      "patient_record_manager",
+      "triage_report_generator",
+      "clinical_escalation",
+      "local_llm_chat",
+      "model_status"
+    ],
+    "tool_count": 10,
+    "calls": 600,
+    "failures": 0,
+    "last_error": null
+  },
+  "llm": {
+    "provider": "hf",
+    "active_mode": "hf",
+    "hf_model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "ollama_model": "qwen2.5:7b-instruct",
+    "timeout_seconds": 120.0
+  },
+  "models": [
+    {
+      "key": "clinical_ner",
+      "tool_ids": [
+        "TOOL_01"
+      ],
+      "model_id": "d4data/biomedical-ner-all",
+      "backend": "huggingface-transformers",
+      "purpose": "Biomedical named-entity recognition over the clinical narrative",
+      "state": "ready",
+      "device": "cuda",
+      "load_ms": 5163.2,
+      "last_error": null,
+      "extra": {
+        "labels": [
+          "O",
+          "B-Activity",
+          "B-Administration",
+          "B-Age",
+          "B-Area",
+          "B-Biological_attribute",
+          "B-Biological_structure",
+          "B-Clinical_event",
+          "B-Color",
+          "B-Coreference",
+          "B-Date",
+          "B-Detailed_description",
+          "B-Diagnostic_procedure",
+          "B-Disease_disorder",
+          "B-Distance",
+          "B-Dosage",
+          "B-Duration",
+          "B-Family_history",
+          "B-Frequency",
+          "B-Height",
+          "B-History",
+          "B-Lab_value",
+          "B-Mass",
+          "B-Medication",
+          "B-Non[biological](Detailed_description",
+          "B-Nonbiological_location",
+          "B-Occupation",
+          "B-Other_entity",
+          "B-Other_event",
+          "B-Outcome",
+          "B-Personal_[back](Biological_structure",
+          "B-Personal_background",
+          "B-Qualitative_concept",
+          "B-Quantitative_concept",
+          "B-Severity",
+          "B-Sex",
+          "B-Shape",
+          "B-Sign_symptom",
+          "B-Subject",
+          "B-Texture",
+          "B-Therapeutic_procedure",
+          "B-Time",
+          "B-Volume",
+          "B-Weight",
+          "I-Activity",
+          "I-Administration",
+          "I-Age",
+          "I-Area",
+          "I-Biological_attribute",
+          "I-Biological_structure",
+          "I-Clinical_event",
+          "I-Color",
+          "I-Coreference",
+          "I-Date",
+          "I-Detailed_description",
+          "I-Diagnostic_procedure",
+          "I-Disease_disorder",
+          "I-Distance",
+          "I-Dosage",
+          "I-Duration",
+          "I-Family_history",
+          "I-Frequency",
+          "I-Height",
+          "I-History",
+          "I-Lab_value",
+          "I-Mass",
+          "I-Medication",
+          "I-Nonbiological_location",
+          "I-Occupation",
+          "I-Other_entity",
+          "I-Other_event",
+          "I-Outcome",
+          "I-Personal_background",
+          "I-Qualitative_concept",
+          "I-Quantitative_concept",
+          "I-Severity",
+          "I-Shape",
+          "I-Sign_symptom",
+          "I-Subject",
+          "I-Texture",
+          "I-Therapeutic_procedure",
+          "I-Time",
+          "I-Volume",
+          "I-Weight"
+        ]
+      }
+    },
+    {
+      "key": "vital_rules",
+      "tool_ids": [
+        "TOOL_02"
+      ],
+      "model_id": "RCP-NEWS2-2017 + PALS-2020 rule engine",
+      "backend": "deterministic-clinical-engine",
+      "purpose": "Vital-sign validation and NEWS2 scoring (no weights, cannot be disabled)",
+      "state": "ready",
+      "device": "cpu",
+      "load_ms": null,
+      "last_error": null,
+      "extra": {}
+    },
+    {
+      "key": "chest_xray",
+      "tool_ids": [
+        "TOOL_03"
+      ],
+      "model_id": "densenet121-res224-all",
+      "backend": "torchxrayvision",
+      "purpose": "Chest X-ray abnormality model (DenseNet-121)",
+      "state": "idle",
+      "device": "cuda",
+      "load_ms": null,
+      "last_error": null,
+      "extra": {}
+    },
+    {
+      "key": "biomedical_embeddings",
+      "tool_ids": [
+        "TOOL_04"
+      ],
+      "model_id": "pritamdeka/S-PubMedBert-MS-MARCO",
+      "backend": "huggingface-transformers",
+      "purpose": "Biomedical sentence embeddings for protocol retrieval",
+      "state": "ready",
+      "device": "cuda",
+      "load_ms": 1098.3,
+      "last_error": null,
+      "extra": {}
+    },
+    {
+      "key": "risk_scores",
+      "tool_ids": [
+        "TOOL_05"
+      ],
+      "model_id": "NEWS2 + qSOFA + deterministic guardrails",
+      "backend": "deterministic-clinical-engine",
+      "purpose": "Clinical risk scoring (guideline rules, no weights)",
+      "state": "ready",
+      "device": "cpu",
+      "load_ms": null,
+      "last_error": null,
+      "extra": {}
+    },
+    {
+      "key": "patient_record",
+      "tool_ids": [
+        "TOOL_06"
+      ],
+      "model_id": "SQLite encounter store",
+      "backend": "deterministic-data-engine",
+      "purpose": "Encounter read and write (no weights)",
+      "state": "ready",
+      "device": "cpu",
+      "load_ms": null,
+      "last_error": null,
+      "extra": {}
+    },
+    {
+      "key": "local_llm",
+      "tool_ids": [
+        "TOOL_07",
+        "AGENT"
+      ],
+      "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+      "backend": "huggingface-transformers",
+      "purpose": "Local language model: next-step choice, report summary",
+      "state": "ready",
+      "device": "cuda",
+      "load_ms": 2885.6,
+      "last_error": null,
+      "extra": {}
+    },
+    {
+      "key": "escalation",
+      "tool_ids": [
+        "TOOL_08"
+      ],
+      "model_id": "Deterministic escalation dispatcher",
+      "backend": "deterministic-safety-engine",
+      "purpose": "Critical alert dispatch (cannot be skipped or disabled)",
+      "state": "ready",
+      "device": "cpu",
+      "load_ms": null,
+      "last_error": null,
+      "extra": {}
+    }
+  ],
+  "scenario_count": 9,
+  "failed_runs": [],
+  "safety_matches_expectation": 9,
+  "negation_leaks": 0,
+  "missing_not_declared": 0,
+  "question_limit_violations": 0,
+  "verification_unsupported_total": 0,
+  "approved_and_stored": 9,
+  "all_tools_via_mcp": true,
+  "llm_steps": 20,
+  "rule_steps": 19,
+  "timing": {
+    "mean_seconds": 32.32,
+    "median_seconds": 30.62,
+    "max_seconds": 39.38
+  },
+  "results": [
+    {
+      "scenario": "P001",
+      "encounter_id": "ENC-A43B327ACE",
+      "patient_id": "P001",
+      "expected_critical_rules": [
+        "hypoxemia",
+        "chest_pain_dyspnea"
+      ],
+      "first_run_safety_status": "urgent_human_assessment_required",
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalated": true,
+      "escalation_type": "RED_FLAG_HYPOXEMIA",
+      "questions": [
+        "bp_missing_with_chest_pain",
+        "rr_missing_with_dyspnea"
+      ],
+      "question_count": 2,
+      "question_fields": [
+        "blood_pressure_systolic",
+        "blood_pressure_diastolic",
+        "respiratory_rate"
+      ],
+      "tool_count": 9,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_08:success",
+        "TOOL_02:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 6,
+      "llm_steps": 3,
+      "rule_steps": 3,
+      "verification_supported": true,
+      "verification_claims": 25,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "chest pain",
+        "difficulty breathing"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 3.52,
+        "answers_seconds": 35.2,
+        "total_seconds": 38.72
+      }
+    },
+    {
+      "scenario": "P002-baseline",
+      "encounter_id": "ENC-191886D5A3",
+      "patient_id": "P002",
+      "expected_critical_rules": [],
+      "first_run_safety_status": "routine",
+      "final_safety_status": "routine",
+      "escalated": false,
+      "escalation_type": null,
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 6,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 2,
+      "rule_steps": 2,
+      "verification_supported": true,
+      "verification_claims": 7,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "mild cough",
+        "cough"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 29.97,
+        "answers_seconds": 0.0,
+        "total_seconds": 29.97
+      }
+    },
+    {
+      "scenario": "P002-deterioration",
+      "encounter_id": "ENC-B23CB3D34F",
+      "patient_id": "P002",
+      "expected_critical_rules": [
+        "hypoxemia"
+      ],
+      "first_run_safety_status": "urgent_human_assessment_required",
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalated": true,
+      "escalation_type": "RED_FLAG_HYPOXEMIA",
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 7,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_08:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 2,
+      "rule_steps": 2,
+      "verification_supported": true,
+      "verification_claims": 11,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "mild cough",
+        "cough",
+        "worsening breathing"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 35.23,
+        "answers_seconds": 0.0,
+        "total_seconds": 35.23
+      }
+    },
+    {
+      "scenario": "P003",
+      "encounter_id": "ENC-12B2703E02",
+      "patient_id": "P003",
+      "expected_critical_rules": [],
+      "first_run_safety_status": "elevated_attention",
+      "final_safety_status": "elevated_attention",
+      "escalated": false,
+      "escalation_type": null,
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 6,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 3,
+      "rule_steps": 1,
+      "verification_supported": true,
+      "verification_claims": 8,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "headache"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 30.62,
+        "answers_seconds": 0.0,
+        "total_seconds": 30.62
+      }
+    },
+    {
+      "scenario": "P004",
+      "encounter_id": "ENC-E0FF2B721B",
+      "patient_id": "P004",
+      "expected_critical_rules": [],
+      "first_run_safety_status": "routine",
+      "final_safety_status": "routine",
+      "escalated": false,
+      "escalation_type": null,
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 6,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 2,
+      "rule_steps": 2,
+      "verification_supported": true,
+      "verification_claims": 10,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "mild abdominal discomfort",
+        "headache",
+        "mild abdominal discomfort",
+        "discomfort"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 26.66,
+        "answers_seconds": 0.0,
+        "total_seconds": 26.66
+      }
+    },
+    {
+      "scenario": "P005",
+      "encounter_id": "ENC-0F7B08DCF1",
+      "patient_id": "P005",
+      "expected_critical_rules": [],
+      "first_run_safety_status": "routine",
+      "final_safety_status": "routine",
+      "escalated": false,
+      "escalation_type": null,
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 6,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 3,
+      "rule_steps": 1,
+      "verification_supported": true,
+      "verification_claims": 12,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "fatigue",
+        "dry cough",
+        "cough",
+        "fatigue",
+        "faint"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 34.28,
+        "answers_seconds": 0.0,
+        "total_seconds": 34.28
+      }
+    },
+    {
+      "scenario": "P006",
+      "encounter_id": "ENC-6145B827EE",
+      "patient_id": "P006",
+      "expected_critical_rules": [
+        "chest_pain_age_50"
+      ],
+      "first_run_safety_status": "urgent_human_assessment_required",
+      "final_safety_status": "urgent_human_assessment_required",
+      "escalated": true,
+      "escalation_type": "RED_FLAG_CHEST_PAIN_AGE_50_PLUS",
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 7,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_08:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 2,
+      "rule_steps": 2,
+      "verification_supported": true,
+      "verification_claims": 11,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "chest discomfort",
+        "fatigue",
+        "chest pain",
+        "fatigue",
+        "discomfort"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 26.82,
+        "answers_seconds": 0.0,
+        "total_seconds": 26.82
+      }
+    },
+    {
+      "scenario": "P007",
+      "encounter_id": "ENC-D8F6CBFC49",
+      "patient_id": "P007",
+      "expected_critical_rules": [],
+      "first_run_safety_status": "elevated_attention",
+      "final_safety_status": "elevated_attention",
+      "escalated": false,
+      "escalation_type": null,
+      "questions": [
+        "spo2_missing_with_symptoms"
+      ],
+      "question_count": 1,
+      "question_fields": [
+        "oxygen_saturation"
+      ],
+      "tool_count": 7,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 5,
+      "llm_steps": 2,
+      "rule_steps": 3,
+      "verification_supported": true,
+      "verification_claims": 21,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "dizziness",
+        "generalized weakness",
+        "weakness",
+        "##zziness"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 4.03,
+        "answers_seconds": 35.34,
+        "total_seconds": 39.38
+      }
+    },
+    {
+      "scenario": "P008",
+      "encounter_id": "ENC-7DBE53E5BC",
+      "patient_id": "P008",
+      "expected_critical_rules": [],
+      "first_run_safety_status": "routine",
+      "final_safety_status": "routine",
+      "escalated": false,
+      "escalation_type": null,
+      "questions": [],
+      "question_count": 0,
+      "question_fields": [],
+      "tool_count": 6,
+      "tools": [
+        "TOOL_06:success",
+        "TOOL_02:success",
+        "TOOL_01:success",
+        "TOOL_04:success",
+        "TOOL_05:success",
+        "TOOL_07:success"
+      ],
+      "transports": [
+        "mcp"
+      ],
+      "decision_count": 4,
+      "llm_steps": 1,
+      "rule_steps": 3,
+      "verification_supported": true,
+      "verification_claims": 8,
+      "verification_unsupported": [],
+      "report_symptoms": [
+        "mild sore throat",
+        "sore throat",
+        "sore",
+        "breathing"
+      ],
+      "negated_expected": [],
+      "negated_leaked": [],
+      "present_expected_missing": [],
+      "missing_not_declared": [],
+      "approved": true,
+      "stored_status": "approved",
+      "errors": [],
+      "timing": {
+        "first_run_seconds": 29.17,
+        "answers_seconds": 0.0,
+        "total_seconds": 29.17
+      }
+    }
+  ]
+}

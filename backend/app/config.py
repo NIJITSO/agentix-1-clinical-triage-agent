@@ -13,7 +13,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix="AGENTIX_",
-        env_file=".env",
+        # Absolute path: the MCP model server runs with the backend folder as cwd.
+        env_file=str(PROJECT_ROOT / ".env"),
         extra="ignore",
     )
 
@@ -28,7 +29,7 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite+aiosqlite:///{(PROJECT_ROOT / 'backend' / 'agentix.db').as_posix()}"
 
     # LLM configuration
-    llm_provider: Literal["auto", "openai", "gemini", "ollama", "deterministic"] = "auto"
+    llm_provider: Literal["auto", "openai", "gemini", "ollama", "hf", "deterministic"] = "auto"
     llm_model: str = "gpt-4o-mini"
     openai_api_key: str | None = None
     openai_base_url: str | None = None
@@ -56,6 +57,15 @@ class Settings(BaseSettings):
     pacs_verify_tls: bool = True
     enable_clinical_bert: bool = False
     clinical_bert_model: str = "samrawal/bert-base-uncased_clinical-ner"
+
+    # Pretrained models served over MCP
+    enable_local_models: bool = True
+    enable_mcp_tools: bool = True
+    mcp_call_timeout_seconds: float = 900.0
+    model_device: Literal["auto", "cpu", "cuda"] = "auto"
+    ner_model: str = "d4data/biomedical-ner-all"
+    embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
+    hf_llm_model: str = "Qwen/Qwen2.5-0.5B-Instruct"
 
     # RBAC / Security
     require_auth_headers: bool = False

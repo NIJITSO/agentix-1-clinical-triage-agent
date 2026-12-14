@@ -5,6 +5,7 @@ import type {
   FollowUpAnswerPayload,
   HealthStatus,
   HumanValidationPayload,
+  ModelStackReport,
   PatientIntakePayload,
   ProgressEvent,
   TriageEncounterResult,
@@ -88,6 +89,8 @@ async function postWithProgress<T>(
 
 export const apiClient = {
   getHealth: () => requestJson<HealthStatus>('/health'),
+
+  getModelStack: () => requestJson<ModelStackReport>('/api/system/models'),
 
   getSampleP001: () => requestJson<PatientIntakePayload>('/api/patients/sample/p001'),
 

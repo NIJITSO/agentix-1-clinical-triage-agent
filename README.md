@@ -255,8 +255,38 @@ model cannot skip the red-flag rules. See [Local LLM Setup](docs/LOCAL_LLM_SETUP
 - Missing data stays missing. The agent asks; it never fills a value itself.
 - Chest X-ray support (`TOOL_03`) runs real `torchxrayvision` weights on the CPU. Scores are raw and uncalibrated. PACS, device feeds, CT/MRI models and an external ML risk model are future work.
 
+## Pretrained models over MCP
+
+Every tool is served by one local model server (`backend/mcp_server.py`) over the
+Model Context Protocol. The API is the MCP client. The models:
+
+| Tool | Model |
+| :--- | :--- |
+| TOOL_01 | `d4data/biomedical-ner-all` clinical NER |
+| TOOL_03 | `densenet121-res224-all` chest X-ray |
+| TOOL_04 | `pritamdeka/S-PubMedBert-MS-MARCO` biomedical embeddings |
+| TOOL_07 + orchestrator | `Qwen/Qwen2.5-0.5B-Instruct` local LLM |
+| TOOL_02, TOOL_05, TOOL_06, TOOL_08 | deterministic clinical engines (guideline rules, no weights) |
+
+The safety layer stays deterministic and always runs before the agent chooses.
+If a model cannot load, the tool falls back to its rule-based path and the
+**Model Stack** page shows the reason. See
+[Model Stack and MCP Link](docs/MODEL_AND_MCP_ARCHITECTURE.md).
+
+The models use the GPU when the CUDA build of PyTorch is installed:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cu130 `
+  "torch==2.14.1+cu130" "torchvision==0.29.1+cu130"
+```
+
+With CUDA the local LLM loads in about 3 s (not 139 s), and a full P001 run to
+the clinician gate takes about 35 s (not 80 s).
+
 ## Full guides
 
+- [Model Stack and MCP Link](docs/MODEL_AND_MCP_ARCHITECTURE.md)
+- [Acceptance and Performance Report](docs/ACCEPTANCE_AND_PERFORMANCE_REPORT.md)
 - [Full Project Report](docs/PROJECT_REPORT.md)
 - [Business Intelligence & User Guide](docs/USER_AND_BUSINESS_GUIDE.md)
 - [Tools Reference (`TOOL_01`–`TOOL_08`)](docs/TOOLS_REFERENCE.md)

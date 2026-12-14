@@ -4,6 +4,7 @@ import { Sidebar, type NavRoute } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { ClinicalReport } from './pages/ClinicalReport';
 import { Dashboard } from './pages/Dashboard';
+import { ModelStack } from './pages/ModelStack';
 import { PatientIntake } from './pages/PatientIntake';
 import { SystemActivity } from './pages/SystemActivity';
 import { TriageResults } from './pages/TriageResults';
@@ -121,6 +122,8 @@ export const App: React.FC = () => {
               onGoToIntake={() => setActiveRoute('intake')}
             />
           )}
+
+          {activeRoute === 'models' && <ModelStack />}
 
           {activeRoute === 'activity' && (
             <SystemActivity

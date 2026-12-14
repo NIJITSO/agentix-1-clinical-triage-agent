@@ -13,6 +13,7 @@ interface ScenarioOption {
 interface PatientFormProps {
   initialData?: PatientIntakePayload;
   submitting: boolean;
+  autoRunOnScenario?: boolean;
   onLoadScenario: (scenarioId: string) => Promise<PatientIntakePayload>;
   onSubmit: (payload: PatientIntakePayload) => Promise<void>;
 }
@@ -30,6 +31,7 @@ const EMPTY_VITALS: VitalSignsInput = {
 export const PatientForm: React.FC<PatientFormProps> = ({
   initialData,
   submitting,
+  autoRunOnScenario = false,
   onLoadScenario,
   onSubmit,
 }) => {
@@ -97,6 +99,11 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     setNotes(sample.clinical_notes);
     setHistory(sample.medical_history ?? '');
     setVitals(sample.vital_signs);
+
+    // Autonomous intake: the loaded scenario goes straight to the agent.
+    if (autoRunOnScenario && !submitting) {
+      await onSubmit(sample);
+    }
   };
 
   const handleClear = () => {

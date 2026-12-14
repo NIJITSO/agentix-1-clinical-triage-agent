@@ -37,6 +37,10 @@ class LLMReasoningService:
             return "openai"
         if pref == "ollama":
             return "ollama"
+        # Local pretrained language model, served over MCP. This is the default
+        # brain when no API key is set and local models are enabled.
+        if pref == "hf" or (pref == "auto" and settings.enable_local_models):
+            return "hf"
         return "deterministic"
 
     @property
@@ -79,6 +83,14 @@ class LLMReasoningService:
             except Exception as exc:
                 logger.warning("Gemini LLM call failed, using rule-based agent: %s", exc)
 
+        if self.provider == "hf":
+            try:
+                return await self._call_hf_decision(
+                    system_prompt=system_prompt, observations=observations, options=options
+                )
+            except Exception as exc:
+                logger.warning("Local pretrained LLM failed, using rule-based agent: %s", exc)
+
         return self._rule_based_step(observations=observations, options=options)
 
     def _normalize_step(
@@ -90,11 +102,16 @@ class LLMReasoningService:
     ) -> dict[str, Any]:
         """Reject any action or option that was not offered to the model."""
         action = str(raw.get("action") or "").strip()
-        question_id = raw.get("question_id")
-        question = next((q for q in options.get("questions") or [] if q["id"] == question_id), None)
+        questions = options.get("questions") or []
+        question_id = raw.get("question_id") or raw.get("question") or raw.get("id")
+        question = next((q for q in questions if str(q["id"]) == str(question_id)), None)
 
         if action == "ask_question" and question is None:
-            raise ValueError(f"LLM asked an unknown or unavailable question: {question_id}")
+            # Small models often answer with an index or leave the id empty. Take
+            # the highest-priority offered question instead of dropping the step.
+            if not questions:
+                raise ValueError("LLM chose ask_question but no question is available")
+            question = questions[0]
 
         tool = raw.get("tool")
         if action == "run_tool":
@@ -129,8 +146,29 @@ class LLMReasoningService:
             "Do NOT invent any data, diagnosis, or treatment.\n\n"
             f"{json.dumps(verified_context, default=str)}"
         )
-        if self.provider in ("openai", "ollama"):
+        if self.provider in ("openai", "ollama", "hf"):
             try:
+                if self.provider == "hf":
+                    from app.services.tool_gateway import tool_gateway
+
+                    content, _ = await tool_gateway.chat(
+                        [
+                            {
+                                "role": "system",
+                                "content": "You are a bounded clinical triage summarization assistant.",
+                            },
+                            {"role": "user", "content": prompt},
+                        ],
+                        max_new_tokens=200,
+                    )
+                    summary = re.sub(r"```json|```", "", content).strip()
+                    if not self._summary_is_grounded(summary, verified_context):
+                        logger.warning(
+                            "Local LLM summary rejected: it adds a diagnosis or a fact "
+                            "that is not in the evidence. Using the verified template."
+                        )
+                        return self.deterministic_explanation(verified_context)
+                    return summary
                 if self.provider == "ollama":
                     content = await self._ollama_chat(
                         system_prompt="You are a bounded clinical triage summarization assistant.",
@@ -163,6 +201,40 @@ class LLMReasoningService:
                 logger.warning("LLM explanation synthesis failed, using deterministic template: %s", exc)
 
         return self.deterministic_explanation(verified_context)
+
+    @staticmethod
+    def _summary_is_grounded(summary: str, verified_context: dict[str, Any]) -> bool:
+        """Reject an LLM summary that adds a diagnosis, a number or a patient fact."""
+        if not summary.strip():
+            return False
+        low = summary.lower()
+        evidence = json.dumps(verified_context, default=str).lower()
+
+        diagnostic = ("diagnos", "suspected", "consistent with", "indicative of", "confirms")
+        if any(word in low for word in diagnostic):
+            return False
+
+        added_facts = (
+            "history of",
+            "currently on",
+            "taking ",
+            "corticosteroid",
+            "smoker",
+            "diabetic",
+            "hypertension",
+            "anticoagulant",
+            "insulin",
+            "pregnant",
+            "over an hour",
+            "since ",
+        )
+        if any(phrase in low and phrase not in evidence for phrase in added_facts):
+            return False
+
+        for number in re.findall(r"\d+(?:\.\d+)?", summary):
+            if number not in evidence:
+                return False
+        return True
 
     def deterministic_explanation(self, verified_context: dict[str, Any]) -> str:
         """Template explanation built only from verified tool outputs."""
@@ -250,6 +322,19 @@ class LLMReasoningService:
         )
 
         try:
+            if self.provider == "hf":
+                from app.services.tool_gateway import tool_gateway
+
+                raw_text, _ = await tool_gateway.chat(
+                    [
+                        {"role": "system", "content": schema_instruction},
+                        {"role": "user", "content": combined},
+                    ],
+                    max_new_tokens=240,
+                )
+                parsed = self._parse_json_object(raw_text)
+                return parsed or None
+
             if self.provider == "ollama":
                 raw = await self._ollama_chat(
                     system_prompt=schema_instruction,
@@ -340,6 +425,84 @@ class LLMReasoningService:
             )
             raw = json.loads(re.sub(r"```json|```", "", content).strip())
         return self._normalize_step(raw, options=options, mode="ollama")
+
+    async def _call_hf_decision(
+        self,
+        *,
+        system_prompt: str,
+        observations: dict[str, Any],
+        options: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Ask the local pretrained language model for the next step (through MCP)."""
+        from app.services.tool_gateway import tool_gateway
+
+        user_prompt = self._decision_payload(observations, options)
+        messages = [
+            {
+                "role": "system",
+                "content": system_prompt
+                + " Choose one action only from the Allowed actions list."
+                + " Never choose ask_question unless it is in that list."
+                + " Reply with one JSON object only, no other text.",
+            },
+            {"role": "user", "content": user_prompt},
+        ]
+        content, transport = await tool_gateway.chat(messages, max_new_tokens=240)
+        raw = self._parse_json_object(content)
+        if not str(raw.get("action") or "").strip():
+            retry = messages + [
+                {"role": "assistant", "content": (content or "")[:400]},
+                {
+                    "role": "user",
+                    "content": (
+                        "Your last reply had no allowed action. Answer again and copy nothing "
+                        'from the observations. Reply only: {"action": "<allowed action>", '
+                        '"tool": "<allowed tool or null>", "query": null, "question_id": null, '
+                        '"rationale": "<one sentence>"}'
+                    ),
+                },
+            ]
+            content, transport = await tool_gateway.chat(retry, max_new_tokens=240)
+            raw = self._parse_json_object(content)
+        try:
+            return self._normalize_step(raw, options=options, mode=f"hf_local:{transport}")
+        except ValueError as exc:
+            # The model picked an action that is not offered on this turn. Show it
+            # the current option list once, then let the caller fall back to rules.
+            allowed = ", ".join(options.get("actions") or [])
+            correction = messages + [
+                {"role": "assistant", "content": (content or "")[:300]},
+                {
+                    "role": "user",
+                    "content": (
+                        f"That answer is not allowed: {exc}. The only allowed actions now are: {allowed}. "
+                        'Reply only with JSON: {"action": "<one allowed action>", '
+                        '"tool": "<allowed tool or null>", "query": null, "question_id": null, '
+                        '"rationale": "<one sentence>"}'
+                    ),
+                },
+            ]
+            content, transport = await tool_gateway.chat(correction, max_new_tokens=240)
+            raw = self._parse_json_object(content)
+            return self._normalize_step(raw, options=options, mode=f"hf_local:{transport}")
+
+    @staticmethod
+    def _parse_json_object(text: str) -> dict[str, Any]:
+        """Read the first JSON object in a model answer, fenced or not."""
+        cleaned = re.sub(r"```json|```", "", text or "").strip()
+        try:
+            parsed = json.loads(cleaned)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            pass
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if match:
+            try:
+                parsed = json.loads(match.group(0))
+                return parsed if isinstance(parsed, dict) else {}
+            except json.JSONDecodeError:
+                return {}
+        return {}
 
     async def _call_openai_decision(
         self,

@@ -15,8 +15,51 @@ export interface HealthStatus {
   app_name: string;
   version: string;
   llm_mode: string;
+  mcp_enabled?: boolean;
   indexed_protocol_chunks: number;
   disclaimer: string;
+}
+
+export type ModelState = 'idle' | 'loading' | 'ready' | 'unavailable' | 'disabled';
+
+export interface ModelRuntime {
+  key: string;
+  tool_ids: string[];
+  model_id: string;
+  backend: string;
+  purpose: string;
+  state: ModelState;
+  device: string;
+  load_ms: number | null;
+  last_error: string | null;
+  extra: Record<string, unknown>;
+}
+
+export interface MCPStatus {
+  enabled: boolean;
+  connected: boolean;
+  transport: string;
+  tools: string[];
+  tool_count: number;
+  calls: number;
+  failures: number;
+  last_error: string | null;
+}
+
+export interface ModelStackReport {
+  mcp: MCPStatus;
+  transport_mode: string;
+  status_source: string;
+  llm: {
+    provider: string;
+    active_mode: string;
+    hf_model: string;
+    ollama_model: string;
+    timeout_seconds: number;
+  };
+  device: string;
+  models: ModelRuntime[];
+  fallbacks: string[];
 }
 
 export interface AuditEvent {

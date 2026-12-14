@@ -215,10 +215,14 @@ async def test_hitl_request_additional_information_loops_back_and_re_evaluates()
 async def test_tool_failure_is_gracefully_handled_and_reported(monkeypatch):
     agent = EmergencyTriageAgent()
 
-    def broken_rag(*args, **kwargs):
-        raise RuntimeError("Simulated RAG vector store offline")
+    real_call = workflow_module.tool_gateway.call
 
-    monkeypatch.setattr("app.agents.workflow.run_medical_knowledge_retrieval", broken_rag)
+    async def broken_rag(tool, payload):
+        if tool == "medical_knowledge_retrieval":
+            raise RuntimeError("Simulated RAG vector store offline")
+        return await real_call(tool, payload)
+
+    monkeypatch.setattr(workflow_module.tool_gateway, "call", broken_rag)
 
     intake = PatientIntakeRequest(
         patient_id="P003",
@@ -350,7 +354,15 @@ async def test_agent_chooses_imaging_when_an_image_is_attached(monkeypatch, tmp_
             analysis_status="completed",
         )
 
-    monkeypatch.setattr("app.agents.workflow.run_medical_image_analyzer", fake_analyzer)
+    real_call = workflow_module.tool_gateway.call
+
+    async def guarded_call(tool, payload):
+        if tool == "medical_image_analyzer":
+            probe = type("Probe", (), {"image_type": payload.get("image_type", "X-ray")})()
+            return fake_analyzer(probe).model_dump(mode="json"), "test"
+        return await real_call(tool, payload)
+
+    monkeypatch.setattr(workflow_module.tool_gateway, "call", guarded_call)
 
     agent = EmergencyTriageAgent()
     intake = PatientIntakeRequest(

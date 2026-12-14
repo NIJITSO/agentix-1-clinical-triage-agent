@@ -125,11 +125,13 @@ async def test_nlp_terminology_mapping_and_allergy_separation():
     assert result.requires_human_review is True
 
 
-def test_clinical_bert_service_disabled_missing_deps_and_load_failure(monkeypatch):
+def test_clinical_ner_adapter_disabled_missing_deps_and_model_failure(monkeypatch):
+    from app.services import model_registry as registry_module
+
     # 1. Disabled
+    monkeypatch.setattr(settings, "enable_local_models", False)
     monkeypatch.setattr(settings, "enable_clinical_bert", False)
-    svc = BioClinicalBERTService()
-    st_disabled = svc.ensure_loaded()
+    st_disabled = BioClinicalBERTService().ensure_loaded()
     assert st_disabled.model_configured is False
     assert st_disabled.inference_status == "disabled"
 
@@ -141,36 +143,35 @@ def test_clinical_bert_service_disabled_missing_deps_and_load_failure(monkeypatc
     assert st_missing.dependencies_installed is False
     assert st_missing.inference_status == "unavailable"
 
-    # 3. Loading failure when transformers raises
+    # 3. The shared model registry cannot load the weights
     monkeypatch.setattr(BioClinicalBERTService, "_dependencies_installed", staticmethod(lambda: True))
-    fake_tf = types.ModuleType("transformers")
-    fake_tf.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
-    fake_tf.AutoModelForTokenClassification = types.SimpleNamespace(from_pretrained=lambda *a, **k: None)
-    fake_tf.pipeline = lambda *a, **k: None
-    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
 
-    st_fail = BioClinicalBERTService().ensure_loaded()
+    def broken_ner(text):
+        raise registry_module.ModelUnavailable("clinical_ner: weights offline")
+
+    monkeypatch.setattr(registry_module.registry, "ner", broken_ner)
+    ents_fail, st_fail = BioClinicalBERTService().extract_entities("Patient has dyspnea.")
+    assert ents_fail == []
     assert st_fail.model_loaded is False
-    assert st_fail.inference_status == "failed"
+    assert st_fail.inference_status == "unavailable"
     assert "offline" in (st_fail.fallback_reason or "")
 
 
-def test_clinical_bert_service_successful_inference_and_french_limitation(monkeypatch):
+def test_clinical_ner_adapter_successful_inference_and_french_limitation(monkeypatch):
+    from app.services import model_registry as registry_module
+
     monkeypatch.setattr(settings, "enable_clinical_bert", True)
     monkeypatch.setattr(BioClinicalBERTService, "_dependencies_installed", staticmethod(lambda: True))
-
-    fake_model = types.SimpleNamespace(config=types.SimpleNamespace(id2label={0: "O", 1: "B-PROBLEM"}))
-    fake_tf = types.ModuleType("transformers")
-    fake_tf.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda *a, **k: object())
-    fake_tf.AutoModelForTokenClassification = types.SimpleNamespace(from_pretrained=lambda *a, **k: fake_model)
-    fake_tf.pipeline = lambda *a, **k: (
-        lambda texts: [[{"word": "dyspnea", "entity_group": "PROBLEM", "score": 0.91, "start": 0, "end": 7}] for _ in texts]
+    monkeypatch.setattr(
+        registry_module.registry,
+        "ner",
+        lambda text: [
+            {"word": "dyspnea", "entity_group": "Sign_Symptom", "score": 0.91, "start": 12, "end": 19}
+        ],
     )
-    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
 
     svc = BioClinicalBERTService(model_name="samrawal/bert-base-uncased_clinical-ner")
     ents_en, st_en = svc.extract_entities("Patient has dyspnea.", is_french=False)
-    assert st_en.model_loaded is True
     assert st_en.inference_status == "completed"
     assert ents_en[0]["word"] == "dyspnea"
 

@@ -235,7 +235,13 @@ def build_agent_options(state: dict[str, Any], observations: dict[str, Any]) -> 
         or (state.get("raw_medical_history") or "").strip()
     )
     narrative_pending = narrative_present and state.get("extracted_nlp") is None
-    if not narrative_pending:
+    # The report must carry protocol evidence and a risk score. The agent may
+    # choose the order and skip optional tools, but not the evidence itself.
+    evidence_ready = (
+        state.get("retrieved_protocols") is not None
+        and state.get("risk_assessment") is not None
+    )
+    if not narrative_pending and (evidence_ready or not tools):
         actions.append("generate_report")
 
     return {

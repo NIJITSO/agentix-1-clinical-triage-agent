@@ -84,6 +84,24 @@ export const AgentExecutionTrace: React.FC<AgentExecutionTraceProps> = ({
                           {rec.tool_name}
                         </span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {typeof rec.input_summary?.transport === 'string' && (
+                            <span
+                              className="mono"
+                              style={{
+                                fontSize: 10.5,
+                                padding: '1px 6px',
+                                border: '1px solid var(--border-subtle)',
+                                borderRadius: 4,
+                                color:
+                                  rec.input_summary.transport === 'mcp'
+                                    ? 'var(--accent-primary)'
+                                    : 'var(--text-muted)',
+                              }}
+                              title="How this tool was reached"
+                            >
+                              {String(rec.input_summary.transport).toUpperCase()}
+                            </span>
+                          )}
                           <span className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                             {formatTime(rec.started_at)} → {formatTime(rec.completed_at)}
                           </span>

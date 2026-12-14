@@ -112,6 +112,8 @@ class BiomedicalEmbeddingIndex:
         self._tfidf = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), min_df=1)
         self._svd: TruncatedSVD | None = None
         self._dense_matrix: np.ndarray | None = None
+        # Pretrained biomedical sentence embeddings (optional, via the model registry)
+        self._neural_matrix: np.ndarray | None = None
 
     def _encode_concepts(self, text: str) -> np.ndarray:
         vec = np.zeros(len(self._concept_keys), dtype=float)
@@ -135,7 +137,17 @@ class BiomedicalEmbeddingIndex:
         if not texts:
             self._dense_matrix = None
             self._svd = None
+            self._neural_matrix = None
             return
+
+        try:
+            from app.services.model_registry import registry
+
+            matrix = registry.embed(list(texts))
+            self._neural_matrix = matrix if matrix.size and matrix.shape[0] == len(texts) else None
+        except Exception:
+            # No embedding weights: the hybrid lexical + concept retriever still runs.
+            self._neural_matrix = None
 
         concept_vecs = np.vstack([self._encode_concepts(t) for t in texts])
         tfidf_mat = self._tfidf.fit_transform(texts)
@@ -153,6 +165,21 @@ class BiomedicalEmbeddingIndex:
 
         row_norms = np.linalg.norm(combined, axis=1, keepdims=True)
         self._dense_matrix = np.divide(combined, np.where(row_norms == 0, 1.0, row_norms))
+
+    def neural_scores(self, query: str) -> np.ndarray | None:
+        """Cosine similarity from the pretrained biomedical embedding model."""
+        if self._neural_matrix is None or not query.strip():
+            return None
+        try:
+            from app.services.model_registry import registry
+
+            vector = registry.embed([query])
+            if not vector.size:
+                return None
+            scores = self._neural_matrix @ vector[0]
+            return np.clip(scores, 0.0, 1.0)
+        except Exception:
+            return None
 
     def score_all(self, query: str) -> np.ndarray:
         if self._dense_matrix is None or not query.strip():
@@ -209,13 +236,25 @@ class HybridBiomedicalRetriever:
         rrf = (1.0 / (60.0 + bm25_ranks)) + (1.0 / (60.0 + bio_ranks))
         rrf_norm = rrf / float(np.max(rrf)) if np.max(rrf) > 0 else rrf
 
-        hybrid_scores = 0.40 * bm25_norm + 0.45 * bio_clipped + 0.15 * rrf_norm
+        neural = self._bio_embed.neural_scores(query)
+        has_neural = neural is not None and neural.size == bm25_norm.size
+        if has_neural:
+            # Pretrained biomedical embeddings take part in the fusion.
+            hybrid_scores = (
+                0.30 * bm25_norm + 0.35 * bio_clipped + 0.10 * rrf_norm + 0.25 * neural
+            )
+        else:
+            hybrid_scores = 0.40 * bm25_norm + 0.45 * bio_clipped + 0.15 * rrf_norm
 
         ranked_indices = np.argsort(hybrid_scores)[::-1][:top_k]
         results: list[tuple[IndexedChunk, float]] = []
         for idx in ranked_indices:
             i = int(idx)
-            if bm25_raw[i] > 0.0 or bio_clipped[i] > 0.05:
+            if (
+                bm25_raw[i] > 0.0
+                or bio_clipped[i] > 0.05
+                or (has_neural and neural[i] > 0.55)
+            ):
                 results.append((self._chunks[i], round(float(hybrid_scores[i]), 4)))
         return results
 

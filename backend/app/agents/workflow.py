@@ -30,12 +30,24 @@ from app.agents.agent_prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from app.agents.agent_state import TriageState
 from app.agents.progress import emit_progress, wrap_node
 from app.config import settings
-from app.models.triage import SafetyStatus, ToolExecutionRecord, ValidationStatus
+from app.models.clinical_report import ClinicalTriageReport
+from app.models.triage import (
+    EscalationOutput,
+    KnowledgeRetrievalOutput,
+    MedicalImageAnalysisOutput,
+    NLPExtractionOutput,
+    RiskAssessmentOutput,
+    SafetyStatus,
+    ToolExecutionRecord,
+    ValidationStatus,
+    VitalSignsAnalysisOutput,
+)
 from app.safety.audit import audit_sink
 from app.safety.clinical_guardrails import evaluate_clinical_guardrails
 from app.safety.data_validation import detect_clinical_contradictions
 from app.safety.report_verifier import verify_report
 from app.services.llm_service import llm_service
+from app.services.tool_gateway import tool_gateway
 from app.tools.escalation_tool import EscalationInput, run_clinical_escalation
 from app.tools.medical_image_tool import MedicalImageInput, run_medical_image_analyzer
 from app.tools.medical_nlp_tool import MedicalNLPInput, run_medical_nlp_extractor
@@ -107,13 +119,15 @@ async def intake_node(state: TriageState) -> dict[str, Any]:
     status: Literal["success", "failed"] = "success"
     err_msg = None
 
+    transport = "direct"
     try:
-        record_result = await run_patient_record_manager(
-            PatientRecordInput(
-                patient_id=state["patient_id"],
-                encounter_id=state["encounter_id"],
-                operation="read",
-            )
+        record_result, transport = await tool_gateway.call(
+            "patient_record_manager",
+            {
+                "patient_id": state["patient_id"],
+                "encounter_id": state["encounter_id"],
+                "operation": "read",
+            },
         )
     except Exception as exc:
         status = "failed"
@@ -127,7 +141,7 @@ async def intake_node(state: TriageState) -> dict[str, Any]:
         status=status,
         started_at=started,
         completed_at=completed,
-        input_summary={"patient_id": state["patient_id"], "operation": "read"},
+        input_summary={"patient_id": state["patient_id"], "operation": "read", "transport": transport},
         output_summary={"operation_status": record_result.get("operation_status", "failed")},
         error_message=err_msg,
     )
@@ -161,7 +175,10 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
     vitals_analysis = state.get("vital_signs_analysis")
     if vitals_analysis is None or fingerprint != state.get("vitals_fingerprint"):
         try:
-            out = run_vital_signs_analyzer(VitalSignsAnalyzerInput(**analyzer_input))
+            vitals_payload, vitals_transport = await tool_gateway.call(
+                "vital_signs_analyzer", dict(analyzer_input)
+            )
+            out = VitalSignsAnalysisOutput.model_validate(vitals_payload)
             vitals_analysis = out.model_dump()
             completed = _utc_now()
 
@@ -188,7 +205,10 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
                     status="success" if out.analysis_status != "failed" else "failed",
                     started_at=started,
                     completed_at=completed,
-                    input_summary={k: v for k, v in analyzer_input.items() if v is not None},
+                    input_summary={
+                        **{k: v for k, v in analyzer_input.items() if v is not None},
+                        "transport": vitals_transport,
+                    },
                     output_summary={
                         "validated_measurements": out.validated_measurements,
                         "abnormal_findings": out.abnormal_findings,
@@ -231,16 +251,18 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
 
     if eval_result.should_escalate and not state.get("escalation_triggered", False):
         try:
-            escalation = run_clinical_escalation(
-                EscalationInput(
-                    patient_id=state["patient_id"],
-                    encounter_id=state["encounter_id"],
-                    alert_type=eval_result.alert_type or "URGENT_CLINICAL_WARNING",
-                    severity="CRITICAL",
-                    evidence=eval_result.evidence,
-                    recipient_role="authorized_clinical_staff",
-                )
+            escalation_payload, escalation_transport = await tool_gateway.call(
+                "clinical_escalation",
+                {
+                    "patient_id": state["patient_id"],
+                    "encounter_id": state["encounter_id"],
+                    "alert_type": eval_result.alert_type or "URGENT_CLINICAL_WARNING",
+                    "severity": "CRITICAL",
+                    "evidence": eval_result.evidence,
+                    "recipient_role": "authorized_clinical_staff",
+                },
             )
+            escalation = EscalationOutput.model_validate(escalation_payload)
             completed = _utc_now()
             updates["escalation_triggered"] = True
             updates["safety_status"] = SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED
@@ -256,7 +278,11 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
                     status="success",
                     started_at=started,
                     completed_at=completed,
-                    input_summary={"alert_type": escalation.alert_type, "evidence": escalation.evidence},
+                    input_summary={
+                        "alert_type": escalation.alert_type,
+                        "evidence": escalation.evidence,
+                        "transport": escalation_transport,
+                    },
                     output_summary={"alert_id": escalation.alert_id, "notification_status": escalation.notification_status},
                 )
             )
@@ -439,13 +465,15 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
         desc = f"{desc}. Reported symptoms: {joined}".strip(". ")
 
     try:
-        out = await run_medical_nlp_extractor(
-            MedicalNLPInput(
-                patient_description=desc or None,
-                clinical_notes=state.get("raw_clinical_notes"),
-                medical_history=state.get("raw_medical_history"),
-            )
+        nlp_payload, nlp_transport = await tool_gateway.call(
+            "medical_nlp_extractor",
+            {
+                "patient_description": desc or None,
+                "clinical_notes": state.get("raw_clinical_notes"),
+                "medical_history": state.get("raw_medical_history"),
+            },
         )
+        out = NLPExtractionOutput.model_validate(nlp_payload)
         merged_symptoms = list(dict.fromkeys((state.get("reported_symptoms") or []) + out.symptoms))
         out_dict = out.model_dump()
         out_dict["symptoms"] = merged_symptoms
@@ -465,7 +493,11 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
                     status="success",
                     started_at=started,
                     completed_at=completed,
-                    input_summary={"has_description": bool(desc), "has_notes": bool(state.get("raw_clinical_notes"))},
+                    input_summary={
+                        "has_description": bool(desc),
+                        "has_notes": bool(state.get("raw_clinical_notes")),
+                        "transport": nlp_transport,
+                    },
                     output_summary={
                         "symptoms": merged_symptoms,
                         "negated_symptoms": out.negated_symptoms,
@@ -512,13 +544,15 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
     )
 
     try:
-        out = run_medical_knowledge_retrieval(
-            MedicalRAGInput(
-                clinical_question=question,
-                symptoms=symptoms,
-                observations=observations,
-            )
+        rag_payload, rag_transport = await tool_gateway.call(
+            "medical_knowledge_retrieval",
+            {
+                "clinical_question": question,
+                "symptoms": symptoms,
+                "observations": observations,
+            },
         )
+        out = KnowledgeRetrievalOutput.model_validate(rag_payload)
         completed = _utc_now()
         previous = (state.get("retrieved_protocols") or {}).get("protocol_references", [])
         merged_refs = list(dict.fromkeys(previous + out.protocol_references))
@@ -548,7 +582,7 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
                     status="success",
                     started_at=started,
                     completed_at=completed,
-                    input_summary={"question": question, "symptoms": symptoms},
+                    input_summary={"question": question, "symptoms": symptoms, "transport": rag_transport},
                     output_summary={
                         "protocol_references": out.protocol_references,
                         "confidence": out.retrieval_confidence,
@@ -592,18 +626,20 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
             status="running",
             node="risk_node",
         )
-        out = run_risk_assessment(
-            RiskAssessmentInput(
-                symptoms=symptoms,
-                vital_signs=state.get("raw_vital_signs") or {},
-                vital_analysis=state.get("vital_signs_analysis"),
-                patient_context={
+        risk_payload, risk_transport = await tool_gateway.call(
+            "clinical_risk_assessment",
+            {
+                "symptoms": symptoms,
+                "vital_signs": state.get("raw_vital_signs") or {},
+                "vital_analysis": state.get("vital_signs_analysis"),
+                "patient_context": {
                     "age": state.get("age"),
                     "warning_signs": state.get("warning_signs") or [],
                 },
-                protocol_criteria=protocol_criteria,
-            )
+                "protocol_criteria": protocol_criteria,
+            },
         )
+        out = RiskAssessmentOutput.model_validate(risk_payload)
         emit_progress(
             f"NEWS2 {out.news2_score} ({out.news2_risk_band}), "
             f"{len(out.critical_alerts)} critical alert(s).",
@@ -620,7 +656,7 @@ async def risk_node(state: TriageState) -> dict[str, Any]:
                     status="success",
                     started_at=started,
                     completed_at=completed,
-                    input_summary={"symptoms": symptoms, "age": state.get("age")},
+                    input_summary={"symptoms": symptoms, "age": state.get("age"), "transport": risk_transport},
                     output_summary={
                         "critical_alerts": out.critical_alerts,
                         "proposed_acuity_band": out.proposed_acuity_band,
@@ -668,6 +704,7 @@ async def image_node(state: TriageState) -> dict[str, Any]:
     image_details: list[dict[str, Any]] = []
     errors: list[str] = []
     not_analyzed_reasons: list[str] = []
+    image_transport = "direct"
 
     if not refs:
         not_analyzed_reasons.append("No image references were attached to this encounter.")
@@ -707,14 +744,15 @@ async def image_node(state: TriageState) -> dict[str, Any]:
             continue
 
         try:
-            out = await asyncio.to_thread(
-                run_medical_image_analyzer,
-                MedicalImageInput(
-                    image_path=str(resolved),
-                    image_type=ref.get("image_type", "X-ray"),
-                    clinical_context=ref.get("clinical_context"),
-                ),
+            image_payload, image_transport = await tool_gateway.call(
+                "medical_image_analyzer",
+                {
+                    "image_path": str(resolved),
+                    "image_type": ref.get("image_type", "X-ray"),
+                    "clinical_context": ref.get("clinical_context"),
+                },
             )
+            out = MedicalImageAnalysisOutput.model_validate(image_payload)
             dumped = out.model_dump(mode="json")
             results.append(dumped)
             findings.extend(out.candidate_findings)
@@ -805,6 +843,7 @@ async def image_node(state: TriageState) -> dict[str, Any]:
                     "images": image_details,
                     "image_filenames": [d.get("filename") for d in image_details],
                     "image_hashes": [d.get("image_hash") for d in image_details],
+                    "transport": image_transport,
                 },
                 output_summary={
                     "patient_id": state.get("patient_id"),
@@ -911,7 +950,8 @@ async def report_node(state: TriageState) -> dict[str, Any]:
         node="report_node",
         event_type="thinking",
     )
-    report = await run_report_generator(
+    report_payload, report_transport = await tool_gateway.call(
+        "triage_report_generator",
         ReportGeneratorInput(
             patient_id=state["patient_id"],
             encounter_id=state["encounter_id"],
@@ -933,8 +973,9 @@ async def report_node(state: TriageState) -> dict[str, Any]:
             safety_status=state.get("safety_status", SafetyStatus.ROUTINE),
             tool_failures=state.get("errors") or [],
             force_deterministic_explanation=retry,
-        )
+        ).model_dump(mode="json"),
     )
+    report = ClinicalTriageReport.model_validate(report_payload)
     completed = _utc_now()
     report_dict = report.model_dump(mode="json")
     emit_progress(
@@ -957,6 +998,7 @@ async def report_node(state: TriageState) -> dict[str, Any]:
                     "patient_id": state["patient_id"],
                     "safety_status": report.safety_status.value,
                     "regeneration": retry,
+                    "transport": report_transport,
                 },
                 output_summary={"report_id": report.report_id, "validation_status": report.validation_status.value},
             )
@@ -1071,7 +1113,8 @@ async def documentation_node(state: TriageState) -> dict[str, Any]:
     trace_serialized = [t.model_dump(mode="json") for t in (state.get("tool_trace") or [])]
 
     try:
-        res = await run_patient_record_manager(
+        res, doc_transport = await tool_gateway.call(
+            "patient_record_manager",
             PatientRecordInput(
                 patient_id=state["patient_id"],
                 encounter_id=state["encounter_id"],
@@ -1096,7 +1139,7 @@ async def documentation_node(state: TriageState) -> dict[str, Any]:
                     "answered_questions": state.get("answered_questions", []),
                     "verification": state.get("verification"),
                 },
-            )
+            ).model_dump(mode="json"),
         )
         completed = _utc_now()
         return {
@@ -1108,7 +1151,11 @@ async def documentation_node(state: TriageState) -> dict[str, Any]:
                     status="success",
                     started_at=started,
                     completed_at=completed,
-                    input_summary={"operation": "write", "encounter_id": state["encounter_id"]},
+                    input_summary={
+                        "operation": "write",
+                        "encounter_id": state["encounter_id"],
+                        "transport": doc_transport,
+                    },
                     output_summary={"operation_status": res.get("operation_status")},
                 )
             ],

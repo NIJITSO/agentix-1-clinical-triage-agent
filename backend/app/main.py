@@ -7,9 +7,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.patient_routes import router as patient_router
 from app.api.report_routes import router as report_router
+from app.api.system_routes import router as system_router
 from app.api.triage_routes import router as triage_router
 from app.config import settings
 from app.database.connection import init_db
+from app.mcp.client import mcp_client
 from app.services.llm_service import llm_service
 from app.services.medical_protocol_service import protocol_service
 
@@ -18,7 +20,14 @@ from app.services.medical_protocol_service import protocol_service
 async def lifespan(app: FastAPI):
     await init_db()
     protocol_service.load_protocols()
-    yield
+    # Start the MCP model server. The pretrained weights live in that process.
+    if settings.enable_mcp_tools:
+        await mcp_client.start()
+    try:
+        yield
+    finally:
+        if settings.enable_mcp_tools:
+            await mcp_client.stop()
 
 
 app = FastAPI(
@@ -39,6 +48,7 @@ app.add_middleware(
 app.include_router(patient_router)
 app.include_router(triage_router)
 app.include_router(report_router)
+app.include_router(system_router)
 
 
 @app.get("/health", tags=["System"])
@@ -50,6 +60,7 @@ async def health_check() -> dict:
         "app_name": settings.app_name,
         "version": settings.app_version,
         "llm_mode": llm_service.active_mode,
+        "mcp_enabled": settings.enable_mcp_tools,
         "indexed_protocol_chunks": chunk_count,
         "disclaimer": settings.prototype_disclaimer,
     }
