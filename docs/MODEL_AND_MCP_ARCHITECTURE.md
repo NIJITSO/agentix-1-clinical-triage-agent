@@ -86,14 +86,18 @@ on top, needs more video memory or a smaller local LLM.
 - Test suite: 72 passed, 1 skipped. The skipped test needs real weights and an
   explicitly enabled model stack.
 - MCP server: connected, 10 tools, 0 transport failures.
-- Model load time (CPU, cold): NER 5.1 s, embeddings 1.0 s, local LLM 139 s.
+- Model load time (CUDA, cold): NER 5.2 s, embeddings 1.1 s, local LLM 2.9 s.
+  On the earlier CPU build the local LLM took 139 s to load.
 - Live encounter P001 (agent mode, local LLM): all 9 tool calls went through MCP;
   hypoxemia escalated before the first question; the agent asked for blood
   pressure and respiratory rate, then reached the clinician gate. Report RPT
   verified with 0 unsupported statements; approval persisted.
-- The 0.5B model runs on the CPU. It chose some steps correctly and some were
-  rejected as not allowed, where the deterministic planner took over. The
+- The 0.5B model runs on CUDA with the other two models. It chose 20 of 39
+  steps in the acceptance run; the guard rejected the other picks, one
+  correction retry ran, and the deterministic planner finished those steps. The
   decision trace names the mode of each step, so this is visible, not hidden.
+- GPU memory: 3.6–3.7 GB of 4.1 GB while all three models are ready. The image
+  model is not loaded, and it may not fit beside them on a 4 GB card.
 
 ## Start order
 

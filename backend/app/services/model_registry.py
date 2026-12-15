@@ -193,6 +193,7 @@ class PretrainedModelRegistry:
             with self._lock:
                 self._states[key].state = "disabled"
                 self._states[key].last_error = "AGENTIX_ENABLE_LOCAL_MODELS is false"
+                self._refresh_snapshot()
             raise ModelUnavailable(f"{key}: local models are disabled by configuration")
 
     # --------------------------------------------------------------- loaders

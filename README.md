@@ -209,24 +209,25 @@ Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `1
 
 ### Free local model (no API key)
 
-The agent also runs with a local model through Ollama. No patient text leaves the machine.
+The default brain is a local model served by the MCP server: `Qwen/Qwen2.5-0.5B-Instruct`,
+run with Hugging Face Transformers on the GPU when CUDA is available. No API key is needed,
+and no patient text leaves the machine. The first start downloads about 3 GB of weights.
 
-```powershell
-ollama pull qwen2.5:7b-instruct
-```
-
-Put these lines in `.env`:
+Model settings in `.env`:
 
 ```
-AGENTIX_LLM_PROVIDER=ollama
-AGENTIX_LLM_MODEL=qwen2.5:7b-instruct
-AGENTIX_OLLAMA_BASE_URL=http://localhost:11434/v1
+AGENTIX_LLM_PROVIDER=hf
+AGENTIX_HF_LLM_MODEL=Qwen/Qwen2.5-0.5B-Instruct
+AGENTIX_MODEL_DEVICE=auto
 ```
 
-The decision trace shows `mode=ollama` on each step. If the model returns no allowed
-action, the code asks once more, then falls back to the rule-based planner.
-A workflow guard blocks the report until the clinical narrative is structured, so a
-model cannot skip the red-flag rules. See [Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
+The decision trace shows `hf_local:mcp` on each step. A step the guard rejects is retried
+once, then the rule-based planner takes over and the trace says so. A workflow guard
+blocks the report until the clinical narrative is structured, so a model cannot skip the
+red-flag rules.
+
+Ollama is an optional alternative, for a larger model on a bigger machine. See
+[Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
 
 ### Demo path (the best one)
 
@@ -242,18 +243,21 @@ model cannot skip the red-flag rules. See [Local LLM Setup](docs/LOCAL_LLM_SETUP
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-64 tests pass. 2 real-model tests skip when the optional `transformers`/`torch` weights are absent.
+72 tests pass. 1 real-model test skips unless the downloaded weights and the local model stack are enabled.
 
 ---
 
 ## Known limits
 
 - The protocol knowledge base is synthetic.
-- The LLM is optional. Without a key the deterministic rule-based agent decides, using the same
-  observations and the same options.
-- The evaluation uses 7 scripted cases. It shows agent behaviour, not clinical accuracy.
+- The local LLM is small (0.5B). It chose about half of the agent steps by itself; the rule
+  planner finished the others after the option guard rejected a pick.
+- The evaluation uses 8 synthetic patients (9 runs) and 113 verified report claims. It shows
+  agent behaviour, not clinical accuracy.
 - Missing data stays missing. The agent asks; it never fills a value itself.
-- Chest X-ray support (`TOOL_03`) runs real `torchxrayvision` weights on the CPU. Scores are raw and uncalibrated. PACS, device feeds, CT/MRI models and an external ML risk model are future work.
+- Chest X-ray support (`TOOL_03`) runs real `torchxrayvision` weights. The measured numbers
+  come from the CPU build; the model is not loaded on the GPU by default. PACS, device feeds,
+  CT/MRI models and an external ML risk model are not connected.
 
 ## Pretrained models over MCP
 

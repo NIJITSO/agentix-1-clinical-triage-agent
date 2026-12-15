@@ -11,14 +11,14 @@
 **All 8 tools (`TOOL_01`–`TOOL_08`) are implemented** in `backend/app/tools/`, wired into the single-orchestrator LangGraph workflow (`backend/app/agents/workflow.py`), and exposed with typed Pydantic input/output schemas and LangChain `@tool` wrappers.
 
 > **Implementation Scope & Verified Real Models:**  
-> - **Core & Optional AI (`TOOL_01`–`TOOL_08`):** `TOOL_01` runs bilingual EN/FR Clinical NER + `SNOMED-CT`/`ICD-10-CM`/`RxNorm` normalization with optional real Hugging Face `samrawal/bert-base-uncased_clinical-ner` (`requirements-nlp.txt`); `TOOL_02` runs explicit unit conversion, PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017`, timestamped trends, and FHIR R4/HL7v2 ORU parsing; `TOOL_03` runs PNG/JPEG/DICOM/CT/MRI preprocessing, upload API, PACS DICOMweb client, and optional real `torchxrayvision` `densenet121-res224-all` (`requirements-imaging.txt`); `TOOL_04` runs Hybrid BM25 + Biomedical Concept Embeddings + RRF; `TOOL_05` runs `NEWS2` + `qSOFA` + deterministic red-flag rules (with external dataset training pipeline `scripts/train_risk_model.py`).  
+> - **Core & Optional AI (`TOOL_01`–`TOOL_08`):** `TOOL_01` runs bilingual EN/FR Clinical NER + `SNOMED-CT`/`ICD-10-CM`/`RxNorm` normalization with the neural NER model `d4data/biomedical-ner-all` (5.2 s CUDA load); `TOOL_02` runs explicit unit conversion, PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017`, timestamped trends, and FHIR R4/HL7v2 ORU parsers (no device route is exposed); `TOOL_03` runs PNG/JPEG/DICOM/CT/MRI preprocessing, upload API, and optional real `torchxrayvision` `densenet121-res224-all` (`requirements-imaging.txt`). A PACS client exists but is not wired; `TOOL_04` runs Hybrid BM25 + Biomedical Concept Embeddings + RRF; `TOOL_05` runs `NEWS2` + `qSOFA` + deterministic red-flag rules (with external dataset training pipeline `scripts/train_risk_model.py`).  
 > - **Honest Model Statuses:** CT, MRI, and nnU-Net models report `inference_status="unavailable"` until trained weights are supplied; Grad-CAM heatmaps remain `False`.
 
 | ID | Tool Name | Priority | Status | Source File |
 | :--- | :--- | :--- | :--- | :--- |
 | `TOOL_01` | Medical NLP Extractor | Core | Implemented (EN/FR NER + SNOMED/ICD-10/RxNorm + Real ClinicalBERT) | `backend/app/tools/medical_nlp_tool.py` |
 | `TOOL_02` | Vital Signs Analyzer | Core | Implemented (Explicit Units + PALS + RCP NEWS2 + Trends + FHIR/HL7v2) | `backend/app/tools/vital_signs_tool.py` |
-| `TOOL_03` | Medical Image Analyzer | Optional | Implemented (DICOM/CT/MRI Preprocessing + Real DenseNet-121 + PACS) | `backend/app/tools/medical_image_tool.py` |
+| `TOOL_03` | Medical Image Analyzer | Optional | Implemented (DICOM/CT/MRI preprocessing + real DenseNet-121). PACS client not wired. | `backend/app/tools/medical_image_tool.py` |
 | `TOOL_04` | Medical Knowledge Retrieval | Core | Implemented (Hybrid BM25 + Biomedical Embeddings + RRF) | `backend/app/tools/medical_rag_tool.py` |
 | `TOOL_05` | Clinical Risk Assessment Engine | Core | Implemented (NEWS2 + qSOFA + Guardrails + External ML Loader) | `backend/app/tools/risk_assessment_tool.py` |
 | `TOOL_06` | Patient Record Manager | Persistence | Implemented (Async SQLAlchemy + Audit) | `backend/app/tools/patient_record_tool.py` |
@@ -34,7 +34,7 @@
 - **When the Agent Invokes It:** `orchestrator_node` routes to `nlp_node` when `raw_patient_description`, `raw_clinical_notes`, `raw_medical_history`, or `reported_symptoms` is non-empty and `extracted_nlp` is `None`. Skipped automatically when only numerical vital signs are provided.
 - **Operations:**
   - **Bilingual EN/FR Deterministic Extraction:** Extracts symptoms, diseases/conditions, anatomy, medications, allergies, medical history, symptom severity, duration, onset, uncertainty markers, and negated findings.
-  - **Optional Real ClinicalBERT Inference:** When `AGENTIX_ENABLE_CLINICAL_BERT=true` and `requirements-nlp.txt` dependencies are installed, runs Hugging Face `samrawal/bert-base-uncased_clinical-ner` (`problem`, `treatment`, `test` labels — mapped into clinical findings, medications/treatments, and a dedicated `tests` list). **English-only limitation:** `samrawal/bert-base-uncased_clinical-ner` is an English-only checkpoint; French clinical text uses the deterministic French extraction pipeline without fabricating multilingual neural NER.
+  - **Neural NER Through the Model Stack:** When local models are enabled, `TOOL_01` uses `d4data/biomedical-ner-all` through the MCP server (CUDA, `5.2 s` cold load). Entities are mapped into clinical findings, medications/treatments, and a `tests` list without overwriting deterministic negation or temporal status. The checkpoint is configurable with `AGENTIX_NER_MODEL`. **English-only limitation:** French clinical text uses the deterministic French extraction pipeline without inventing neural entities.
   - **Negation & Temporal Extraction:** Clause- and coordination-aware negation scope (`don't have`, `no history of`, `ruled out`, `ne présente pas`, `aucun antécédent de`, contrastive `but`/`mais`) and explicit temporal status (`current`, `historical`, `resolved`, `unknown`). Model outputs never overwrite deterministic negation or temporal status.
   - **Terminology Normalization & Review Flags:** Maps entities to `SNOMED-CT`, `ICD-10-CM`, and `RxNorm` (returning `UNMAPPED` when no authoritative match exists) and sets `requires_human_review` + `review_reasons` on low-confidence, ambiguous, or unmapped entities.
 - **Example Input (`MedicalNLPInput`):**
@@ -75,9 +75,9 @@
     "review_reasons": [],
     "extraction_method": "hybrid_deterministic_clinical_bert",
     "model_metadata": {
-      "model_id": "samrawal/bert-base-uncased_clinical-ner",
+      "model_id": "d4data/biomedical-ner-all",
       "model_loaded": true,
-      "device": "cpu",
+      "device": "cuda",
       "inference_status": "completed"
     }
   }
@@ -92,7 +92,7 @@
   - **Explicit Unit Conversion & Plausibility:** Converts explicit `°F` → `°C` and `kPa` → `mmHg` (recorded in `unit_conversions`; ambiguous units are rejected rather than guessed). Validates `PLAUSIBLE_VITAL_BOUNDS`, inverted blood pressure (`diastolic >= systolic`), and preserves `null` fields under `missing_measurements`.
   - **Age-Specific & Pregnancy Pathways:** Applies PALS pediatric age subdivisions (neonate, infant, toddler, preschool, school-age, adolescent), adult reference ranges, and separate pregnancy/gestational-age flagging for obstetric review.
   - **Complete RCP NEWS2 (`RCP-NEWS2-2017`):** Scores respiratory rate, SpO2 Scale 1 & Scale 2, supplemental oxygen, systolic BP, pulse, temperature, and consciousness/new confusion. Marks NEWS2 as `not_applicable` for patients `< 16` years and never assumes adult eligibility when age is unspecified.
-  - **Timestamped Trends & Device Ingestion:** Evaluates baseline-to-latest trends over timestamped readings (handling out-of-order or duplicate observations) and parses HL7 FHIR R4 `Observation`/Bundle payloads and HL7v2 ORU `OBX` segments via `POST /api/triage/device-ingest`.
+  - **Timestamped Trends & Device Parsers:** Evaluates baseline-to-latest trends over timestamped readings (handling out-of-order or duplicate observations). The FHIR R4 `Observation`/Bundle and HL7v2 ORU `OBX` parsers exist in `device_integration_service.py`, but **no device route is exposed** (`POST /api/triage/device-ingest` was removed) and **no hospital feed is connected**. They are parsers only, not an integration.
 - **Example Input (`VitalSignsAnalyzerInput` — Scenario `P001`):**
   ```json
   {
@@ -133,12 +133,12 @@
 ---
 
 ### `TOOL_03` — Medical Image Analyzer (Optional)
-- **File:** `backend/app/tools/medical_image_tool.py` (backed by `medical_imaging_service.py`, `pacs_service.py`, `triage_routes.py`)
+- **File:** `backend/app/tools/medical_image_tool.py` (backed by `medical_imaging_service.py`; upload route in `triage_routes.py`. `pacs_service.py` is prototype code and is not wired to a route.)
 - **When the Agent Invokes It:** `orchestrator_node` routes to `image_node` **only when** `image_references` is non-empty, `image_analysis` is `None`, `settings.enable_optional_imaging_tool` is `True`, and **`escalation_triggered` is `False`**. When urgent escalation triggers, `TOOL_03` is deferred so critical care is never delayed.
 - **Operations:**
-  - **Preprocessing & Ingestion:** Supports PNG/JPEG (EXIF orientation, corruption detection, aspect-ratio preservation, normalization), DICOM (`pydicom` metadata, rescale slope/intercept, `MONOCHROME1`/`2`, VOI LUT), CT (Hounsfield Units & windowing), MRI (sequence metadata & normalization), multipart upload (`POST /api/triage/upload-image`), and PACS DICOMweb (`QIDO-RS`, `WADO-RS`, `STOW-RS`).
+  - **Preprocessing & Upload:** Supports PNG/JPEG (EXIF orientation, corruption detection, aspect-ratio preservation, normalization), DICOM (`pydicom` metadata, rescale slope/intercept, `MONOCHROME1`/`2`, VOI LUT), CT (Hounsfield Units & windowing), MRI (sequence metadata & normalization), and multipart upload (`POST /api/triage/upload-image`). A PACS DICOMweb client (`QIDO-RS`, `WADO-RS`, `STOW-RS`) exists in `pacs_service.py`, but **no PACS route is exposed and no PACS server is connected**. It is prototype code only.
   - **Optional Real `DenseNet-121` Inference:** When `AGENTIX_ENABLE_DENSENET=true` and `requirements-imaging.txt` dependencies are installed, runs `torchxrayvision` `densenet121-res224-all` on chest X-rays, returning raw uncalibrated scores across all 18 supported pathologies (`Atelectasis`, `Consolidation`, `Infiltration`, `Pneumothorax`, `Edema`, `Emphysema`, `Fibrosis`, `Effusion`, `Pneumonia`, `Pleural_Thickening`, `Cardiomegaly`, `Nodule`, `Mass`, `Hernia`, `Lung Lesion`, `Fracture`, `Lung Opacity`, `Enlarged Cardiomediastinum`).
-  - **Measured Runtime (`evaluation/results/imaging_results.json`, CPU):** model load `237.58 ms` with weights cached on disk, preprocess mean `41.42 ms`, inference mean `224.44 ms` (p50 `216.78 ms`, p95 `293.97 ms`) over 20 runs. Repeat runs give the same scores (delta `0.0`). The agent chose `TOOL_03` on its own in an end-to-end run; the tool returned `success` and the report verification was `supported` with 13 claims checked.
+  - **Measured Runtime (`evaluation/results/imaging_results.json`, CPU build):** model load `237.58 ms` with weights cached on disk, preprocess mean `41.42 ms`, inference mean `224.44 ms` (p50 `216.78 ms`, p95 `293.97 ms`) over 20 runs. Repeat runs give the same scores (delta `0.0`). The agent chose `TOOL_03` on its own in an end-to-end run; the tool returned `success` and the report verification was `supported` with 13 claims checked.
   - **Honest Limitations:** Model scores are **raw and uncalibrated** (not calibrated clinical probabilities), runtime was measured on public torchxrayvision test images and **not** on a labelled clinical dataset, `Grad-CAM` localization is `False`, and CT/MRI/nnU-Net diagnostic models report `inference_status="unavailable"` until trained weights are supplied.
 - **Example Input (`MedicalImageInput`):**
   ```json
@@ -160,7 +160,7 @@
     "inference_status": "completed",
     "clinical_validation_status": "unvalidated_prototype",
     "model_id": "densenet121-res224-all",
-    "device": "cpu",
+    "device": "cuda",
     "candidate_findings": [
       {"pathology": "Lung Opacity", "raw_score": 0.5621, "calibrated": false},
       {"pathology": "Effusion", "raw_score": 0.4812, "calibrated": false}

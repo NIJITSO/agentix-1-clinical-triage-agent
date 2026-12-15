@@ -1,6 +1,6 @@
 # Agentix_1 — Business Intelligence, User Guide & Use Cases
 
-> **Scope note (current):** the agent asks follow-up questions, and every decision is visible in the app. Chest X-ray support (`TOOL_03`) runs real model weights when an image is attached and no urgent escalation fired. PACS, device ingestion, CT/MRI models and an external ML risk model are **future work** and are not part of the demo. The agent can also run offline with a free local model. See [Local LLM Setup](LOCAL_LLM_SETUP.md) and [Future Work](FUTURE_WORK.md).
+> **Scope note (current):** the agent asks follow-up questions, and every decision is visible in the app. Chest X-ray support (`TOOL_03`) runs real model weights when an image is attached and no urgent escalation fired. PACS, device ingestion, CT/MRI models and an external ML risk model are **future work** and are not part of the demo. The agent runs offline with a free local model: `Qwen/Qwen2.5-0.5B-Instruct` over MCP on the GPU. No API key is needed. See [Local LLM Setup](LOCAL_LLM_SETUP.md) and [Future Work](FUTURE_WORK.md). Nothing here is clinically validated or production ready.
 
 [← Back to Main README](../README.md) | [Tools Reference (`TOOL_01`–`TOOL_08`)](TOOLS_REFERENCE.md) | [Production Roadmap →](PRODUCTION_ROADMAP.md)
 

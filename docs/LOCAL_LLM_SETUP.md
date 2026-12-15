@@ -1,7 +1,12 @@
 # Local LLM setup (free, offline)
 
-The agent can use a local model through Ollama. No API key is needed.
-No patient text leaves the machine.
+**Default path:** the app already runs a free local model with no setup. The MCP server
+serves `Qwen/Qwen2.5-0.5B-Instruct` on CUDA and the decision trace shows `hf_local:mcp`.
+This is the configuration used in the acceptance report.
+
+**Optional path:** this page explains how to run a larger local model through Ollama,
+for a machine with more video memory. No API key is needed in either case, and no
+patient text leaves the machine.
 
 ## Why a small model is enough
 
