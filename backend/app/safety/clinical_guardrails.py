@@ -1,5 +1,11 @@
-"""Deterministic clinical guardrails that operate independently of LLM reasoning."""
+"""Deterministic clinical guardrails that operate independently of LLM reasoning.
 
+Red flags are matched by concept synonyms, not by one literal phrase. Each concept
+has English and French paraphrases, and a match inside a denial ("no chest pain",
+"denies dyspnea") does not count.
+"""
+
+import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -18,14 +24,138 @@ class GuardrailEvaluation:
     evidence: list[str]
 
 
+# One concept groups every common phrasing a patient or the NER model can produce.
+CONCEPT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "CHEST_PAIN": (
+        "chest pain",
+        "chest tightness",
+        "chest pressure",
+        "chest discomfort",
+        "chest heaviness",
+        "pain in chest",
+        "pain in the chest",
+        "pain in my chest",
+        "chest hurts",
+        "crushing chest",
+        "angina",
+        "anginal pain",
+        "retrosternal pain",
+        "thoracic pain",
+        "douleur thoracique",
+        "douleurs thoraciques",
+        "oppression thoracique",
+        "douleur a la poitrine",
+        "douleur dans la poitrine",
+        "pression dans la poitrine",
+        "serrement thoracique",
+    ),
+    "DYSPNEA": (
+        "difficulty breathing",
+        "shortness of breath",
+        "short of breath",
+        "dyspnea",
+        "dyspnoea",
+        "breathless",
+        "breathlessness",
+        "cannot breathe",
+        "can't breathe",
+        "cant breathe",
+        "unable to breathe",
+        "hard to breathe",
+        "trouble breathing",
+        "labored breathing",
+        "laboured breathing",
+        "gasping for air",
+        "suffocating",
+        "essoufflement",
+        "difficulte a respirer",
+        "difficulte respiratoire",
+        "mal a respirer",
+        "manque de souffle",
+        "peine a respirer",
+    ),
+    "NEUROLOGICAL": (
+        "facial droop",
+        "face drooping",
+        "drooping face",
+        "drooping of the face",
+        "slurred speech",
+        "slurring of speech",
+        "slurring words",
+        "unresponsive",
+        "not responding",
+        "no response",
+        "seizure",
+        "convulsion",
+        "convulsions",
+        "sudden weakness",
+        "weakness on one side",
+        "one-sided weakness",
+        "one sided weakness",
+        "altered mental status",
+        "decreased level of consciousness",
+        "loss of consciousness",
+        "difficulty speaking",
+        "cannot speak",
+        "inability to speak",
+        "confusion",
+        "confused",
+        "paralysie faciale",
+        "trouble de la parole",
+        "difficulte a parler",
+        "faiblesse soudaine",
+        "convulsions",
+        "etat mental altere",
+        "perte de connaissance",
+        "confusion",
+    ),
+}
+
+_NEGATION_RE = re.compile(
+    r"(?:"
+    r"\bno|\bnot|\bdenies|\bdenied|\bwithout|\bnegative for|\brules out|\bnever had|"
+    r"\bpas de|\baucune|\bsans|\bnie|\bn'?a pas"
+    r")\s*$"
+)
+
+
+def _strip_accents(text: str) -> str:
+    return (
+        text.replace("é", "e")
+        .replace("è", "e")
+        .replace("ê", "e")
+        .replace("ë", "e")
+        .replace("à", "a")
+        .replace("â", "a")
+        .replace("ù", "u")
+        .replace("û", "u")
+        .replace("ô", "o")
+        .replace("î", "i")
+        .replace("ï", "i")
+        .replace("ç", "c")
+        .replace("\u2019", "'")
+        .replace("'", " ")
+    )
+
+
 def _normalize_symptoms(symptoms: list[str]) -> set[str]:
-    return {s.strip().lower() for s in symptoms if isinstance(s, str) and s.strip()}
+    normalized: set[str] = set()
+    for item in symptoms:
+        if isinstance(item, str) and item.strip():
+            normalized.add(_strip_accents(item.strip().lower()))
+    return normalized
 
 
-def _has_any_keyword(normalized_items: set[str], keywords: tuple[str, ...]) -> bool:
+def _has_concept(normalized_items: set[str], concept: str) -> bool:
+    """True when any item states the concept and does not deny it."""
+    synonyms = CONCEPT_SYNONYMS[concept]
     for item in normalized_items:
-        for kw in keywords:
-            if kw in item:
+        for synonym in synonyms:
+            pattern = r"\b" + re.escape(_strip_accents(synonym)) + r"\b"
+            for match in re.finditer(pattern, item):
+                prefix = item[max(0, match.start() - 32):match.start()]
+                if _NEGATION_RE.search(prefix):
+                    continue
                 return True
     return False
 
@@ -64,10 +194,8 @@ def evaluate_clinical_guardrails(
         evidence.append(f"Low oxygen saturation (SpO2={spo2}% <= 92%)")
 
     # Rule 2: Cardiopulmonary red-flag symptom combination
-    has_chest_pain = _has_any_keyword(combined_text, ("chest pain", "chest tightness", "angina"))
-    has_dyspnea = _has_any_keyword(
-        combined_text, ("difficulty breathing", "shortness of breath", "dyspnea", "breathless")
-    )
+    has_chest_pain = _has_concept(combined_text, "CHEST_PAIN")
+    has_dyspnea = _has_concept(combined_text, "DYSPNEA")
     if has_chest_pain and has_dyspnea:
         triggered_rules.append("RED_FLAG_CHEST_PAIN_DYSPNEA")
         evidence.append("Concurrent chest pain and difficulty breathing reported")
@@ -97,11 +225,8 @@ def evaluate_clinical_guardrails(
         triggered_rules.append("RED_FLAG_ABNORMAL_RESPIRATORY_RATE")
         evidence.append(f"Critical respiratory rate (RR={rr} breaths/min)")
 
-    # Rule 6: Acute neurological warning keywords
-    if _has_any_keyword(
-        combined_text,
-        ("facial droop", "slurred speech", "unresponsive", "seizure", "sudden weakness", "altered mental status"),
-    ):
+    # Rule 6: Acute neurological warning signs
+    if _has_concept(combined_text, "NEUROLOGICAL"):
         triggered_rules.append("RED_FLAG_NEUROLOGICAL_EMERGENCY")
         evidence.append("Acute neurological warning sign reported")
 

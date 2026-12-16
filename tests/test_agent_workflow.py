@@ -271,20 +271,40 @@ async def test_fastapi_endpoints_end_to_end():
         assert body["triage_report"] is not None
         assert body["verification"]["supported"] is True
 
-        # Unauthorized role rejected
-        bad_val = await client.post(
-            f"/api/triage/encounters/{encounter_id}/validate",
-            json={"action": "Approve", "reviewer_id": "X", "reviewer_role": "unauthorized_user"},
-        )
-        assert bad_val.status_code == 403
-
-        # Authorized physician approves
-        good_val = await client.post(
+        # A request body that claims a physician role has no authority without a token.
+        no_token = await client.post(
             f"/api/triage/encounters/{encounter_id}/validate",
             json={"action": "Approve", "reviewer_id": "DR-NAFII", "reviewer_role": "emergency_physician"},
         )
+        assert no_token.status_code == 401
+
+        # An unknown token is rejected.
+        bad_token = await client.post(
+            f"/api/triage/encounters/{encounter_id}/validate",
+            json={"action": "Approve"},
+            headers={"Authorization": "Bearer not-a-real-token"},
+        )
+        assert bad_token.status_code == 403
+
+        # A valid token for an unauthorized role is rejected.
+        bad_role = await client.post(
+            f"/api/triage/encounters/{encounter_id}/validate",
+            json={"action": "Approve"},
+            headers={"Authorization": "Bearer test-guest-token"},
+        )
+        assert bad_role.status_code == 403
+
+        # Authorized physician approves. The body claims another role; the token wins.
+        good_val = await client.post(
+            f"/api/triage/encounters/{encounter_id}/validate",
+            json={"action": "Approve", "reviewer_id": "SPOOF", "reviewer_role": "unauthorized_user"},
+            headers={"Authorization": "Bearer test-physician-token"},
+        )
         assert good_val.status_code == 200
-        assert good_val.json()["validation_status"] == "approved"
+        approved_body = good_val.json()
+        assert approved_body["validation_status"] == "approved"
+        assert approved_body["human_decision"]["reviewer_id"] == "DR-NAFII"
+        assert approved_body["human_decision"]["reviewer_role"] == "emergency_physician"
 
         audit_res = await client.get(f"/api/reports/{encounter_id}/audit")
         assert audit_res.status_code == 200

@@ -62,6 +62,25 @@ async def test_gateway_uses_mcp_when_the_client_answers(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_gateway_names_the_degraded_path_when_mcp_fails(monkeypatch):
+    gateway = ToolGateway()
+    monkeypatch.setattr(settings, "enable_mcp_tools", True)
+
+    async def fake_call(tool, payload, timeout=None):
+        raise MCPUnavailable("model server not running")
+
+    from app.services import tool_gateway as gateway_module
+
+    monkeypatch.setattr(gateway_module.mcp_client, "call", fake_call)
+    result, transport = await gateway.call(
+        "medical_knowledge_retrieval", {"clinical_question": "x"}
+    )
+    assert transport == "in-process-fallback"
+    assert gateway.last_transport == "in-process-fallback"
+    assert result is not None
+
+
+@pytest.mark.asyncio
 async def test_gateway_chat_raises_when_no_model_is_available(monkeypatch):
     monkeypatch.setattr(settings, "enable_mcp_tools", False)
     with pytest.raises(ModelUnavailable):

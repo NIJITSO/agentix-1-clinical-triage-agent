@@ -22,6 +22,7 @@ Run (server on 127.0.0.1:8000):
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import time
 import urllib.error
@@ -29,6 +30,8 @@ import urllib.request
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8000"
+# Must match an authorized physician entry in the server's AGENTIX_CLINICIAN_TOKENS.
+CLINICIAN_TOKEN = os.environ.get("AGENTIX_ACCEPTANCE_TOKEN", "acceptance-physician-token")
 OUT_PATH = Path(__file__).resolve().parent / "results" / "business_acceptance_mcp.json"
 
 # Plausible clinical answers used to continue a paused workflow.
@@ -51,7 +54,10 @@ def post(path: str, payload: dict, timeout: float = 900):
     request = urllib.request.Request(
         BASE + path,
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {CLINICIAN_TOKEN}",
+        },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode())
@@ -204,7 +210,7 @@ def check_scenario(scenario_id: str) -> dict:
 
     approved = post(
         f"/api/triage/encounters/{encounter_id}/validate",
-        {"action": "Approve", "reviewer_id": "dr_acceptance", "reviewer_role": "emergency_physician"},
+        {"action": "Approve"},
     )
     stored = get(f"/api/triage/encounters/{encounter_id}")
 

@@ -90,16 +90,27 @@ export const AgentExecutionTrace: React.FC<AgentExecutionTraceProps> = ({
                               style={{
                                 fontSize: 10.5,
                                 padding: '1px 6px',
-                                border: '1px solid var(--border-subtle)',
+                                border:
+                                  rec.input_summary.transport === 'in-process-fallback'
+                                    ? '1px solid #fca5a5'
+                                    : '1px solid var(--border-subtle)',
                                 borderRadius: 4,
+                                background:
+                                  rec.input_summary.transport === 'in-process-fallback'
+                                    ? 'rgba(220, 38, 38, 0.18)'
+                                    : 'transparent',
                                 color:
                                   rec.input_summary.transport === 'mcp'
                                     ? 'var(--accent-primary)'
-                                    : 'var(--text-muted)',
+                                    : rec.input_summary.transport === 'in-process-fallback'
+                                      ? '#fca5a5'
+                                      : 'var(--text-muted)',
                               }}
                               title="How this tool was reached"
                             >
-                              {String(rec.input_summary.transport).toUpperCase()}
+                              {rec.input_summary.transport === 'in-process-fallback'
+                                ? 'DEGRADED: IN-PROCESS FALLBACK'
+                                : String(rec.input_summary.transport).toUpperCase()}
                             </span>
                           )}
                           <span className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>

@@ -43,3 +43,47 @@ def test_rbac_validation_roles():
     assert verify_clinical_role("emergency_physician") is True
     assert verify_clinical_role("triage_nurse") is True
     assert verify_clinical_role("unverified_guest") is False
+
+
+def test_guardrails_match_paraphrased_red_flags():
+    """A red flag expressed in other words must still escalate."""
+    cases = [
+        (["pain in the chest", "hard to breathe"], "RED_FLAG_CHEST_PAIN_DYSPNEA"),
+        (["crushing chest pressure", "gasping for air"], "RED_FLAG_CHEST_PAIN_DYSPNEA"),
+        (["oppression thoracique", "difficulte a respirer"], "RED_FLAG_CHEST_PAIN_DYSPNEA"),
+        (["douleur dans la poitrine", "essoufflement"], "RED_FLAG_CHEST_PAIN_DYSPNEA"),
+        (["face drooping"], "RED_FLAG_NEUROLOGICAL_EMERGENCY"),
+        (["slurring words"], "RED_FLAG_NEUROLOGICAL_EMERGENCY"),
+        (["weakness on one side"], "RED_FLAG_NEUROLOGICAL_EMERGENCY"),
+        (["paralysie faciale"], "RED_FLAG_NEUROLOGICAL_EMERGENCY"),
+        (["convulsions"], "RED_FLAG_NEUROLOGICAL_EMERGENCY"),
+    ]
+    for symptoms, expected_rule in cases:
+        result = evaluate_clinical_guardrails(
+            symptoms=symptoms,
+            warning_signs=[],
+            vital_signs={},
+        )
+        assert result.should_escalate is True, symptoms
+        assert expected_rule in result.triggered_rules, symptoms
+
+
+def test_guardrails_ignore_denied_red_flags():
+    """A denial must not raise a red flag."""
+    result = evaluate_clinical_guardrails(
+        symptoms=["no chest pain", "denies dyspnea", "pas de douleur thoracique"],
+        warning_signs=[],
+        vital_signs={},
+    )
+    assert result.should_escalate is False
+    assert result.triggered_rules == []
+
+
+def test_guardrails_match_chest_pain_variant_for_age_rule():
+    result = evaluate_clinical_guardrails(
+        symptoms=["chest discomfort"],
+        warning_signs=[],
+        vital_signs={},
+        age=61,
+    )
+    assert "RED_FLAG_CHEST_PAIN_AGE_50_PLUS" in result.triggered_rules

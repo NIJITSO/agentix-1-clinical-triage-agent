@@ -13,10 +13,34 @@ import type {
 
 export type ProgressListener = (event: ProgressEvent) => void;
 
+const TOKEN_KEY = 'agentix_clinician_token';
+
+export function getClinicianToken(): string {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setClinicianToken(token: string): void {
+  try {
+    if (token.trim()) window.localStorage.setItem(TOKEN_KEY, token.trim());
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage may be blocked; the token then lasts for this page only.
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getClinicianToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
     ...options,
+    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options?.headers || {}) },
   });
   if (!resp.ok) {
     const detail = await resp.text();
@@ -56,7 +80,7 @@ async function postWithProgress<T>(
 ): Promise<T> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(payload),
   });
 
@@ -108,7 +132,11 @@ export const apiClient = {
     const form = new FormData();
     form.append('file', file);
     form.append('image_type', imageType);
-    const resp = await fetch('/api/triage/upload-image', { method: 'POST', body: form });
+    const resp = await fetch('/api/triage/upload-image', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: form,
+    });
     if (!resp.ok) {
       const detail = await resp.text();
       throw new Error(`API ${resp.status}: ${detail}`);

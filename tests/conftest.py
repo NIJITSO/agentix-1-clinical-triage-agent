@@ -13,6 +13,13 @@ os.environ["AGENTIX_LLM_PROVIDER"] = "deterministic"
 # Tests run the deterministic engines: no model download and no MCP subprocess.
 os.environ["AGENTIX_ENABLE_LOCAL_MODELS"] = "false"
 os.environ["AGENTIX_ENABLE_MCP_TOOLS"] = "false"
+# Test clinician tokens. Validation endpoints require one of these tokens.
+os.environ["AGENTIX_REQUIRE_AUTH_HEADERS"] = "true"
+os.environ["AGENTIX_CLINICIAN_TOKENS"] = (
+    "test-physician-token:DR-NAFII:emergency_physician,"
+    "test-nurse-token:NURSE-02:triage_nurse,"
+    "test-guest-token:GUEST-01:unauthorized_user"
+)
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 BACKEND_DIR = ROOT_DIR / "backend"

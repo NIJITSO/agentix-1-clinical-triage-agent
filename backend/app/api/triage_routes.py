@@ -17,6 +17,7 @@ from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import FollowUpAnswer, HumanValidationAction
 from app.safety.audit import verify_clinical_role
+from app.safety.auth import ClinicianIdentity, require_clinician
 from app.tools.escalation_tool import ACTIVE_ALERTS
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
@@ -138,12 +139,26 @@ async def answer_follow_up_question_stream(
     return _ndjson_stream(triage_agent.answer_follow_up_stream(encounter_id, answer))
 
 
+def _verified_decision(
+    decision: HumanValidationAction,
+    identity: Optional[ClinicianIdentity],
+) -> HumanValidationAction:
+    """Replace body reviewer fields with the identity from the verified token."""
+    if identity is None:
+        return decision
+    return decision.model_copy(
+        update={"reviewer_id": identity.actor_id, "reviewer_role": identity.role}
+    )
+
+
 @router.post("/encounters/{encounter_id}/validate")
 async def validate_triage_encounter(
     encounter_id: str,
     decision: HumanValidationAction,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """Submit a clinician HITL decision (Approve, Modify, Reject, or Request_additional_information)."""
+    decision = _verified_decision(decision, identity)
     try:
         return await triage_agent.submit_human_validation(encounter_id, decision)
     except PermissionError as exc:
@@ -158,8 +173,10 @@ async def validate_triage_encounter(
 async def validate_triage_encounter_stream(
     encounter_id: str,
     decision: HumanValidationAction,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> StreamingResponse:
     """Record the clinician decision and stream the final workflow steps."""
+    decision = _verified_decision(decision, identity)
     if not verify_clinical_role(decision.reviewer_role):
         raise HTTPException(
             status_code=403,

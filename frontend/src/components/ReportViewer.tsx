@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, FileText, MessageSquarePlus, Pencil, XCircle } from 'lucide-react';
+import { getClinicianToken, setClinicianToken } from '../api/client';
 import type { ClinicalTriageReport, HumanValidationPayload } from '../types';
 import { SafetyStatusBadge, ValidationStatusBadge } from './ui/StatusBadge';
 
@@ -14,8 +15,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
   onValidate,
   validating = false,
 }) => {
-  const [reviewerId, setReviewerId] = useState('');
-  const [reviewerRole, setReviewerRole] = useState('emergency_physician');
+  const [accessToken, setAccessToken] = useState(() => getClinicianToken());
   const [modifiedPriority, setModifiedPriority] = useState('');
   const [notes, setNotes] = useState('');
   const [extraSpo2, setExtraSpo2] = useState('');
@@ -26,10 +26,11 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
 
   const submitDecision = async (action: HumanValidationPayload['action']) => {
     if (!onValidate) return;
-    if (!reviewerId.trim()) {
-      setFormError('Clinician / Reviewer ID is required to record an auditable validation decision.');
+    if (!accessToken.trim()) {
+      setFormError('A clinician access token is required to record an auditable validation decision.');
       return;
     }
+    setClinicianToken(accessToken.trim());
     setFormError(null);
 
     const additionalVitals: Record<string, number | null> = {};
@@ -40,8 +41,9 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
 
     await onValidate({
       action,
-      reviewer_id: reviewerId.trim(),
-      reviewer_role: reviewerRole,
+      // The server ignores these fields and sets the reviewer from the token.
+      reviewer_id: '',
+      reviewer_role: '',
       modified_priority: action === 'Modify' ? modifiedPriority.trim() || 'ESI-1 Immediate' : undefined,
       additional_notes: notes.trim() || undefined,
       additional_vital_signs:
@@ -251,35 +253,22 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
           <div className="stack-md">
             <div className="grid-3">
               <div>
-                <label className="field-label" htmlFor="hitl-reviewer-id">
-                  <span>Clinician ID *</span>
+                <label className="field-label" htmlFor="hitl-access-token">
+                  <span>Clinician Access Token *</span>
                   <span className="field-hint">REQUIRED</span>
                 </label>
                 <input
-                  id="hitl-reviewer-id"
+                  id="hitl-access-token"
+                  type="password"
+                  autoComplete="off"
                   className="input mono"
-                  placeholder="e.g. DR-NAFII-01"
-                  value={reviewerId}
-                  onChange={(e) => setReviewerId(e.target.value)}
+                  placeholder="Issued by the server (AGENTIX_CLINICIAN_TOKENS)"
+                  value={accessToken}
+                  onChange={(e) => setAccessToken(e.target.value)}
                 />
-              </div>
-
-              <div>
-                <label className="field-label" htmlFor="hitl-reviewer-role">
-                  <span>Authorized Role</span>
-                </label>
-                <select
-                  id="hitl-reviewer-role"
-                  className="select"
-                  value={reviewerRole}
-                  onChange={(e) => setReviewerRole(e.target.value)}
-                >
-                  <option value="emergency_physician">emergency_physician</option>
-                  <option value="triage_nurse">triage_nurse</option>
-                  <option value="charge_nurse">charge_nurse</option>
-                  <option value="attending_physician">attending_physician</option>
-                  <option value="clinician">clinician</option>
-                </select>
+                <div className="field-hint" style={{ marginTop: 4 }}>
+                  Your clinician ID and role come from this token, not from this page.
+                </div>
               </div>
 
               <div>

@@ -63,6 +63,9 @@ class ToolGateway:
                 if message not in self.mcp_errors[-5:]:
                     self.mcp_errors.append(message)
                     logger.warning("MCP unavailable for %s, using in-process tool: %s", tool, exc)
+                # MCP is enabled but failed. Name the degraded path in the trace.
+                self.last_transport = "in-process-fallback"
+                return await self._direct(tool, payload), "in-process-fallback"
 
         self.last_transport = "direct"
         return await self._direct(tool, payload), "direct"

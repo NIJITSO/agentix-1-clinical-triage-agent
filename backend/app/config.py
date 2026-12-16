@@ -68,7 +68,13 @@ class Settings(BaseSettings):
     hf_llm_model: str = "Qwen/Qwen2.5-0.5B-Instruct"
 
     # RBAC / Security
-    require_auth_headers: bool = False
+    # A verified bearer token is required for clinician validation endpoints.
+    require_auth_headers: bool = True
+    # Comma-separated `token:actor_id:role` entries. The token is the secret.
+    clinician_tokens: str = ""
+    # Comma-separated browser origins allowed to call the API.
+    # The wildcard "*" is not allowed together with credentials.
+    cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
 
 settings = Settings()

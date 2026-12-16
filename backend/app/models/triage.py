@@ -245,8 +245,10 @@ class HumanValidationAction(BaseModel):
     """Clinician review submission for HITL checkpoint."""
 
     action: Literal["Approve", "Modify", "Reject", "Request_additional_information"]
-    reviewer_id: str = Field(..., min_length=1)
-    reviewer_role: str = Field(default="emergency_physician")
+    # Ignored when a verified clinician token is present. The server always
+    # overwrites these fields with the identity from the token.
+    reviewer_id: str = Field(default="")
+    reviewer_role: str = Field(default="")
     modified_priority: Optional[str] = None
     additional_notes: Optional[str] = None
     additional_vital_signs: Optional[dict[str, Any]] = None
