@@ -17,7 +17,7 @@ from app.database.repositories import EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import FollowUpAnswer, HumanValidationAction
 from app.safety.audit import verify_clinical_role
-from app.safety.auth import ClinicianIdentity, require_clinician
+from app.safety.auth import ClinicianIdentity, require_clinician, resolve_bearer_token
 from app.tools.escalation_tool import ACTIVE_ALERTS
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
@@ -46,6 +46,7 @@ def _ndjson_stream(events) -> StreamingResponse:
 async def run_triage_workflow(
     intake: PatientIntakeRequest,
     mode: Optional[Literal["agent", "baseline"]] = None,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """Run the agent until a follow-up question or the human-validation checkpoint."""
     return await triage_agent.start_triage(intake, mode=mode)
@@ -55,6 +56,7 @@ async def run_triage_workflow(
 async def run_triage_workflow_stream(
     intake: PatientIntakeRequest,
     mode: Optional[Literal["agent", "baseline"]] = None,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> StreamingResponse:
     """Same run, but stream one progress line per workflow step while it works."""
     return _ndjson_stream(triage_agent.start_triage_stream(intake, mode=mode))
@@ -65,6 +67,7 @@ async def upload_medical_image(
     file: UploadFile = File(...),
     image_type: Literal["X-ray", "CT", "MRI", "Other"] = Form("X-ray"),
     clinical_context: Optional[str] = Form(None),
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """Store one image in the local upload folder and return the reference for intake."""
     name = Path(file.filename or "image").name
@@ -111,7 +114,11 @@ async def imaging_status() -> dict:
 
 
 @router.post("/encounters/{encounter_id}/answer")
-async def answer_follow_up_question(encounter_id: str, answer: FollowUpAnswer) -> dict:
+async def answer_follow_up_question(
+    encounter_id: str,
+    answer: FollowUpAnswer,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+) -> dict:
     """Answer the agent's open follow-up question; the workflow then reassesses."""
     try:
         return await triage_agent.answer_follow_up(encounter_id, answer)
@@ -123,6 +130,7 @@ async def answer_follow_up_question(encounter_id: str, answer: FollowUpAnswer) -
 async def answer_follow_up_question_stream(
     encounter_id: str,
     answer: FollowUpAnswer,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> StreamingResponse:
     """Answer the open follow-up question and stream the reassessment steps."""
     state = await triage_agent.get_encounter_state(encounter_id)
@@ -203,6 +211,7 @@ async def validate_triage_encounter_stream(
 @router.get("/encounters")
 async def list_triage_encounters(
     session: AsyncSession = Depends(get_db_session),
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """List recent triage encounters for the clinical monitoring dashboard."""
     repo = EncounterRepository(session)
@@ -229,6 +238,7 @@ async def list_triage_encounters(
 async def get_triage_encounter(
     encounter_id: str,
     session: AsyncSession = Depends(get_db_session),
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """Retrieve live or persisted state for a specific encounter."""
     live = await triage_agent.get_encounter_state(encounter_id)
@@ -263,14 +273,27 @@ async def get_triage_encounter(
 
 
 @router.get("/alerts")
-async def get_active_alerts() -> dict:
+async def get_active_alerts(
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+) -> dict:
     """Return recent clinical escalation notifications dispatched by TOOL_08."""
     return {"alerts": ACTIVE_ALERTS}
 
 
 @router.websocket("/ws/alerts")
 async def alerts_websocket(websocket: WebSocket) -> None:
-    """Simple WebSocket endpoint streaming current escalation alert snapshot."""
+    """Stream the escalation alert snapshot. Needs `?token=<clinician token>`."""
+    if settings.require_auth_headers:
+        token = websocket.query_params.get("token")
+        identity = None
+        if token:
+            try:
+                identity = resolve_bearer_token(f"Bearer {token}")
+            except HTTPException:
+                identity = None
+        if identity is None or not verify_clinical_role(identity.role):
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     try:
         await websocket.send_json({"alerts": ACTIVE_ALERTS})

@@ -1,9 +1,10 @@
-"""Server-side clinician tokens for the HITL validation endpoints.
+"""Server-side clinician tokens for the encounter, report and validation routes.
 
 Tokens are configured with AGENTIX_CLINICIAN_TOKENS as comma-separated
 `token:actor_id:role` entries. The server resolves the bearer token to an
 identity. The reviewer fields in the request body never decide who signed a
-clinical decision.
+clinical decision. These are static prototype tokens: they do not expire and
+cannot be revoked without a server restart.
 """
 
 from __future__ import annotations
@@ -81,8 +82,8 @@ def require_clinician(authorization: Optional[str] = Header(default=None)) -> Op
         raise HTTPException(
             status_code=403,
             detail=(
-                f"Role '{identity.role}' is not authorized to validate "
-                "clinical triage reports."
+                f"Role '{identity.role}' is not authorized for clinical "
+                "triage access."
             ),
         )
     return identity

@@ -46,7 +46,11 @@ MAX_QUESTIONS = 2
 
 
 def get(path: str):
-    with urllib.request.urlopen(BASE + path, timeout=120) as response:
+    request = urllib.request.Request(
+        BASE + path,
+        headers={"Authorization": f"Bearer {CLINICIAN_TOKEN}"},
+    )
+    with urllib.request.urlopen(request, timeout=120) as response:
         return json.loads(response.read().decode())
 
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Radio, RefreshCw } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { apiClient, getClinicianToken } from '../api/client';
 import { AgentExecutionTrace } from '../components/AgentExecutionTrace';
 import { AlertPanel } from '../components/AlertPanel';
 import { EmptyState, ErrorBanner } from '../components/ui/FeedbackStates';
@@ -25,9 +25,11 @@ export const SystemActivity: React.FC<SystemActivityProps> = ({
   useEffect(() => {
     let active = true;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/api/triage/ws/alerts`;
+    const token = getClinicianToken();
+    const wsUrl = `${protocol}//${window.location.host}/api/triage/ws/alerts${token ? `?token=${encodeURIComponent(token)}` : ''}`;
     let socket: WebSocket | null = null;
 
+    if (!token) return;
     try {
       socket = new WebSocket(wsUrl);
       socket.onopen = () => {

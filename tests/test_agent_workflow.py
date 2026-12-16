@@ -240,6 +240,7 @@ async def test_tool_failure_is_gracefully_handled_and_reported(monkeypatch):
 @pytest.mark.asyncio
 async def test_fastapi_endpoints_end_to_end():
     transport = ASGITransport(app=app)
+    auth = {"Authorization": "Bearer test-physician-token"}
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         health_res = await client.get("/health")
         assert health_res.status_code == 200
@@ -249,7 +250,12 @@ async def test_fastapi_endpoints_end_to_end():
         assert sample_res.status_code == 200
         p001_payload = sample_res.json()
 
-        run_res = await client.post("/api/triage/run", json=p001_payload)
+        # An unauthenticated caller cannot start, read or answer an encounter.
+        assert (await client.post("/api/triage/run", json=p001_payload)).status_code == 401
+        assert (await client.get("/api/triage/encounters")).status_code == 401
+        assert (await client.get("/api/triage/alerts")).status_code == 401
+
+        run_res = await client.post("/api/triage/run", json=p001_payload, headers=auth)
         assert run_res.status_code == 200
         body = run_res.json()
         encounter_id = body["encounter_id"]
@@ -260,9 +266,15 @@ async def test_fastapi_endpoints_end_to_end():
         rounds = 0
         while body.get("pending_question") and rounds < 4:
             question = body["pending_question"]
+            answer_no_auth = await client.post(
+                f"/api/triage/encounters/{encounter_id}/answer",
+                json={"vital_signs": SCRIPTED_ANSWERS.get(question["id"], {}), "answered_by": "NURSE-03"},
+            )
+            assert answer_no_auth.status_code == 401
             answer_res = await client.post(
                 f"/api/triage/encounters/{encounter_id}/answer",
                 json={"vital_signs": SCRIPTED_ANSWERS.get(question["id"], {}), "answered_by": "NURSE-03"},
+                headers=auth,
             )
             assert answer_res.status_code == 200
             body = answer_res.json()
@@ -270,6 +282,12 @@ async def test_fastapi_endpoints_end_to_end():
 
         assert body["triage_report"] is not None
         assert body["verification"]["supported"] is True
+
+        # Reading the encounter and its report also needs a token.
+        assert (await client.get(f"/api/triage/encounters/{encounter_id}")).status_code == 401
+        assert (await client.get(f"/api/reports/{encounter_id}")).status_code == 401
+        read_ok = await client.get(f"/api/triage/encounters/{encounter_id}", headers=auth)
+        assert read_ok.status_code == 200
 
         # A request body that claims a physician role has no authority without a token.
         no_token = await client.post(
@@ -306,7 +324,7 @@ async def test_fastapi_endpoints_end_to_end():
         assert approved_body["human_decision"]["reviewer_id"] == "DR-NAFII"
         assert approved_body["human_decision"]["reviewer_role"] == "emergency_physician"
 
-        audit_res = await client.get(f"/api/reports/{encounter_id}/audit")
+        audit_res = await client.get(f"/api/reports/{encounter_id}/audit", headers=auth)
         assert audit_res.status_code == 200
         assert len(audit_res.json()["events"]) >= 2
 

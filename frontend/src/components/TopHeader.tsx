@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Menu, Plus, RefreshCw } from 'lucide-react';
+import { getClinicianToken, setClinicianToken } from '../api/client';
 import type { HealthStatus, TriageEncounterResult } from '../types';
 import type { NavRoute } from './Sidebar';
 
@@ -29,6 +30,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onRefresh,
   onNewIntake,
 }) => {
+  const [token, setToken] = useState(() => getClinicianToken());
+  const saveToken = () => {
+    setClinicianToken(token.trim());
+    onRefresh();
+  };
   const reviewerId =
     encounter?.human_decision && typeof encounter.human_decision.reviewer_id === 'string'
       ? encounter.human_decision.reviewer_id
@@ -62,6 +68,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </div>
 
       <div className="header-right">
+        <input
+          type="password"
+          autoComplete="off"
+          aria-label="Clinician access token"
+          title="Clinician access token (AGENTIX_CLINICIAN_TOKENS)"
+          className="input mono"
+          style={{ width: 170, padding: '4px 8px', fontSize: 11.5 }}
+          placeholder="Clinician token"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          onBlur={saveToken}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') saveToken();
+          }}
+        />
         <span className="env-chip">ENV: PROTOTYPE / DEV</span>
         <span className={`env-chip ${health?.status === 'ok' ? 'accent' : ''}`}>
           AGENT: {health?.status === 'ok' ? 'OPERATIONAL' : 'OFFLINE'}

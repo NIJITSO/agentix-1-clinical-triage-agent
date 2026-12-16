@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
 from app.safety.audit import audit_sink
+from app.safety.auth import ClinicianIdentity, require_clinician
 
 router = APIRouter(prefix="/api/patients", tags=["Patients"])
 
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/api/patients", tags=["Patients"])
 async def get_patient_history(
     patient_id: str,
     session: AsyncSession = Depends(get_db_session),
+    identity: ClinicianIdentity | None = Depends(require_clinician),
 ) -> dict:
     """Retrieve stored triage encounters for a patient."""
     repo = EncounterRepository(session)
@@ -25,8 +27,8 @@ async def get_patient_history(
     audit_sink.record(
         encounter_id="HISTORY_QUERY",
         patient_id=patient_id,
-        actor_id="api_client",
-        actor_role="clinician",
+        actor_id=identity.actor_id if identity else "api_client",
+        actor_role=identity.role if identity else "clinician",
         event_type="PATIENT_HISTORY_ACCESSED",
         details={"records_returned": len(records)},
     )

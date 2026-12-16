@@ -217,10 +217,12 @@ async def test_image_upload_route_accepts_images_and_rejects_other_files(monkeyp
         png = np.full((32, 32), 120, dtype=np.uint8)
         buf = __import__("io").BytesIO()
         Image.fromarray(png, mode="L").save(buf, format="PNG")
+        auth = {"Authorization": "Bearer test-physician-token"}
         ok = await client.post(
             "/api/triage/upload-image",
             files={"file": ("chest.png", buf.getvalue(), "image/png")},
             data={"image_type": "X-ray"},
+            headers=auth,
         )
         assert ok.status_code == 200, ok.text
         body = ok.json()
@@ -230,7 +232,15 @@ async def test_image_upload_route_accepts_images_and_rejects_other_files(monkeyp
         bad = await client.post(
             "/api/triage/upload-image",
             files={"file": ("notes.txt", b"hello", "text/plain")},
+            headers=auth,
         )
+
+        no_token = await client.post(
+            "/api/triage/upload-image",
+            files={"file": ("chest.png", buf.getvalue(), "image/png")},
+            data={"image_type": "X-ray"},
+        )
+        assert no_token.status_code == 401
         assert bad.status_code == 415
 
 

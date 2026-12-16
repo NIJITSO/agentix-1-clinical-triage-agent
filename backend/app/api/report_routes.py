@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
 from app.safety.audit import audit_sink
+from app.safety.auth import ClinicianIdentity, require_clinician
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
 
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/api/reports", tags=["Reports"])
 async def get_clinical_report(
     encounter_id: str,
     session: AsyncSession = Depends(get_db_session),
+    identity: ClinicianIdentity | None = Depends(require_clinician),
 ) -> dict:
     """Fetch the structured explainable triage report for an encounter."""
     repo = EncounterRepository(session)
@@ -33,7 +35,10 @@ async def get_clinical_report(
 
 
 @router.get("/{encounter_id}/audit")
-async def get_encounter_audit_trail(encounter_id: str) -> dict:
+async def get_encounter_audit_trail(
+    encounter_id: str,
+    identity: ClinicianIdentity | None = Depends(require_clinician),
+) -> dict:
     """Retrieve audit trail events recorded for a given encounter."""
     events = audit_sink.get_events(encounter_id)
     return {
