@@ -182,8 +182,8 @@ evaluation/
 | `POST /api/triage/run/stream` | Same run, streamed as newline-delimited JSON progress events |
 | `POST /api/triage/encounters/{id}/answer` | Answer the open follow-up question; the agent reassesses |
 | `POST /api/triage/encounters/{id}/answer/stream` | Same reassessment, streamed as progress events |
-| `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information` |
-| `POST /api/triage/encounters/{id}/validate/stream` | Same decision, streamed as progress events |
+| `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information`. Needs `Authorization: Bearer <clinician token>` |
+| `POST /api/triage/encounters/{id}/validate/stream` | Same decision, streamed as progress events. Same token required |
 | `GET /api/triage/encounters` | Recent encounters |
 | `GET /api/triage/encounters/{id}` | Live or persisted encounter |
 | `GET /api/triage/alerts` | Escalation alerts |
@@ -206,6 +206,21 @@ npm run dev
 ```
 
 Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `127.0.0.1:8000`.
+
+### Clinician sign-in (prototype tokens)
+
+Validation endpoints need a verified bearer token. The server reads the token map
+from `AGENTIX_CLINICIAN_TOKENS` as comma-separated `token:actor_id:role` entries:
+
+```
+AGENTIX_REQUIRE_AUTH_HEADERS=true
+AGENTIX_CLINICIAN_TOKENS=demo-physician-token:DR-DEMO-01:emergency_physician,demo-nurse-token:NURSE-DEMO-01:triage_nurse
+```
+
+In the report page, type the token in **Clinician Access Token**. The server sets the
+reviewer ID and role from the token and ignores those fields in the request body.
+CORS allows only `AGENTIX_CORS_ALLOW_ORIGINS` (default `http://localhost:5173,http://127.0.0.1:5173`).
+This is prototype token auth, not hospital SSO.
 
 ### Free local model (no API key)
 
@@ -243,7 +258,22 @@ Ollama is an optional alternative, for a larger model on a bigger machine. See
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-72 tests pass. 1 real-model test skips unless the downloaded weights and the local model stack are enabled.
+80 tests pass. 1 real-model test skips unless the downloaded weights and the local model stack are enabled.
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests and the frontend build on each push and pull request.
+
+### Local LLM decision evaluation
+
+The agent-vs-baseline comparison uses the deterministic planner for both arms. To measure
+the local Qwen model itself, run:
+
+```powershell
+.\.venv\Scripts\python.exe evaluation\run_llm_decision_eval.py
+```
+
+It sends 12 ground-truth decision points through the real observation and option builders
+and scores the model's raw choices. A rule-planner fallback is counted as not answered by
+the model. Results go to `evaluation/results/llm_decision_eval.json` (`2026-12-15`: 11/12
+answered by the model, 10/12 exact, 2/4 tool selection, 5/5 question choice).
 
 ---
 
@@ -252,6 +282,14 @@ Ollama is an optional alternative, for a larger model on a bigger machine. See
 - The protocol knowledge base is synthetic.
 - The local LLM is small (0.5B). It chose about half of the agent steps by itself; the rule
   planner finished the others after the option guard rejected a pick.
+- The agent-vs-baseline comparison (`evaluation/results/agent_vs_pipeline_results.json`)
+  used the deterministic planner for both arms. It measures the graph design only.
+- The local LLM decision evaluation (`evaluation/results/llm_decision_eval.json`, 12 synthetic
+  decision points) shows 10/12 exact choices: it answered 11 points, fell back to the rule
+  planner once, and skipped NLP before asking for blood pressure once. Tool selection was
+  2/4 and question choice 5/5. The sample is small and synthetic.
+- Paused checkpoints use `MemorySaver()` and the audit trail is in process memory. A server
+  restart drops them.
 - The evaluation uses 8 synthetic patients (9 runs) and 113 verified report claims. It shows
   agent behaviour, not clinical accuracy.
 - Missing data stays missing. The agent asks; it never fills a value itself.

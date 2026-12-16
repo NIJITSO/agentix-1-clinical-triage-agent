@@ -83,7 +83,7 @@ on top, needs more video memory or a smaller local LLM.
 
 ## Measured behaviour on this machine
 
-- Test suite: 72 passed, 1 skipped. The skipped test needs real weights and an
+- Test suite: 80 passed, 1 skipped. The skipped test needs real weights and an
   explicitly enabled model stack.
 - MCP server: connected, 10 tools, 0 transport failures.
 - Model load time (CUDA, cold): NER 5.2 s, embeddings 1.1 s, local LLM 2.9 s.

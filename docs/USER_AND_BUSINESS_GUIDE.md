@@ -82,7 +82,7 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
 1. Review the structured **Explainable Triage Report**:
    - Clinical Summary, Extracted Symptoms, Abnormal Observations, Warning Signs, Missing Information, Supporting Approved Protocols (RAG citations), Proposed Priority, and Explanation.
 2. Complete **Human-in-the-Loop Clinical Validation**:
-   - Enter **Clinician ID** (e.g., `DR-NAFI-01`), select an **Authorized Role**, and choose an action:
+   - Enter your **Clinician Access Token** (from the server's `AGENTIX_CLINICIAN_TOKENS` setting). The server reads your clinician ID and role from the token; the page cannot choose them. Then choose an action:
      - **Approve**: Confirms the proposed assessment and persists the validated encounter.
      - **Modify Priority**: Records your **Modified Priority** (e.g., `ESI-1 Immediate`) and persists.
      - **Request Info**: Sends clinician notes/additional vitals back into the LangGraph workflow to re-evaluate.
@@ -155,8 +155,9 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
 ---
 
 ### Use Case 8: Role-Based Access Control (RBAC) & Audit Trail
-- **Unauthorized Validation:** `POST /api/triage/encounters/{id}/validate` with `reviewer_role = "unverified_guest"` returns **`403 Forbidden`**.
-- **Authorized Validation:** Submitting with `emergency_physician` returns **`200 OK`**, updates persistence (`TOOL_06`), and records immutable events queryable at `GET /api/reports/{encounter_id}/audit`.
+- **Missing Token:** `POST /api/triage/encounters/{id}/validate` without `Authorization: Bearer <token>` returns **`401 Unauthorized`**. A role field in the body does not change this.
+- **Unauthorized Role:** A valid token for a role outside the allowed clinical roles returns **`403 Forbidden`**. An unknown token also returns **`403`**.
+- **Authorized Validation:** A valid physician token returns **`200 OK`**, sets the reviewer ID and role from the token (the body values are ignored), updates persistence (`TOOL_06`), and records events queryable at `GET /api/reports/{encounter_id}/audit`. Audit events live in process memory only; a restart clears them.
 
 ---
 

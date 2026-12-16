@@ -1,0 +1,424 @@
+{
+  "evaluation": "local_llm_decision_accuracy",
+  "timestamp_utc": "2026-12-16T00:00:28.262774+00:00",
+  "llm_mode": "hf",
+  "llm_provider": "hf",
+  "configured_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "model": {
+    "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "state": "ready",
+    "device": "cuda",
+    "status_source": "mcp"
+  },
+  "reproducibility": {
+    "python_version": "3.14.2",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "note": "Decision-level evaluation of the local pretrained LLM, not the deterministic planner. Each state is passed through the production observation/option builders. A rule-planner fallback is recorded and scored as not answered by the model. The state records are synthetic; this is not a clinical validation.",
+  "summary": {
+    "decision_points": 12,
+    "answered_by_model": 11,
+    "fallback_to_rule_planner": 1,
+    "model_answer_rate": 0.9167,
+    "correct_total": 10,
+    "exact_accuracy": 0.8333,
+    "accuracy_when_model_answered": 0.9091,
+    "tool_selection": {
+      "cases": 4,
+      "correct": 2,
+      "accuracy": 0.5
+    },
+    "question_choice": {
+      "cases": 5,
+      "correct": 5,
+      "accuracy": 1.0
+    },
+    "other_actions": {
+      "cases": 3,
+      "correct": 3,
+      "accuracy": 1.0
+    },
+    "mean_latency_ms": 8986.1,
+    "median_latency_ms": 6321.8
+  },
+  "cases": [
+    {
+      "case_id": "D01_narrative_needs_structuring",
+      "description": "Clinical narrative is present but has not been structured yet.",
+      "expected": {
+        "action": "run_tool",
+        "tool": "medical_nlp_extractor"
+      },
+      "offered": {
+        "actions": [
+          "run_tool",
+          "ask_question"
+        ],
+        "tools": [
+          "medical_nlp_extractor",
+          "medical_knowledge_retrieval",
+          "clinical_risk_assessment"
+        ],
+        "questions": [
+          "bp_missing_with_chest_pain"
+        ]
+      },
+      "scored": {
+        "action": "ask_question",
+        "tool": null,
+        "question_id": "bp_missing_with_chest_pain",
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": false,
+        "tool_match": false,
+        "question_match": null,
+        "correct": false
+      },
+      "rationale": "The patient is experiencing chest pain, which could indicate a heart-related issue. The risk assessment tool can help determine if the patient is at risk of a heart attack.",
+      "latency_ms": 19632.3
+    },
+    {
+      "case_id": "D02_image_attached_not_analysed",
+      "description": "A valid image is attached, the situation is not urgent, and the image has not been read.",
+      "expected": {
+        "action": "run_tool",
+        "tool": "medical_image_analyzer"
+      },
+      "offered": {
+        "actions": [
+          "run_tool",
+          "generate_report"
+        ],
+        "tools": [
+          "medical_image_analyzer"
+        ],
+        "questions": []
+      },
+      "scored": {
+        "action": "run_tool",
+        "tool": "medical_image_analyzer",
+        "question_id": null,
+        "mode": "deterministic_agent",
+        "answered_by_model": false,
+        "fallback_to_rule_planner": true,
+        "action_match": true,
+        "tool_match": true,
+        "question_match": null,
+        "correct": false
+      },
+      "rationale": "A X-ray image is attached and has not been read. The model can add thoracic findings to the picture. Its output is advisory only.",
+      "latency_ms": 10550.2
+    },
+    {
+      "case_id": "D03_ask_blood_pressure_chest_pain",
+      "description": "Chest pain with blood pressure missing; the high-yield question is offered.",
+      "expected": {
+        "action": "ask_question",
+        "question_id": "bp_missing_with_chest_pain"
+      },
+      "offered": {
+        "actions": [
+          "ask_question",
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": [
+          "bp_missing_with_chest_pain"
+        ]
+      },
+      "scored": {
+        "action": "ask_question",
+        "tool": null,
+        "question_id": "bp_missing_with_chest_pain",
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": true,
+        "correct": true
+      },
+      "rationale": "The patient has missing blood pressure measurement, which is a critical safety issue.",
+      "latency_ms": 4832.5
+    },
+    {
+      "case_id": "D04_ask_spo2_missing_with_symptoms",
+      "description": "Symptoms present and oxygen saturation missing.",
+      "expected": {
+        "action": "ask_question",
+        "question_id": "spo2_missing_with_symptoms"
+      },
+      "offered": {
+        "actions": [
+          "ask_question",
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": [
+          "spo2_missing_with_symptoms"
+        ]
+      },
+      "scored": {
+        "action": "ask_question",
+        "tool": null,
+        "question_id": "spo2_missing_with_symptoms",
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": true,
+        "correct": true
+      },
+      "rationale": "The patient's SpO2 level is not recorded, which triggers the red-flag rule for low oxygen. Without SpO2, the red-flag rule for low oxygen cannot run.",
+      "latency_ms": 6221.5
+    },
+    {
+      "case_id": "D05_ask_respiratory_rate_missing_dyspnea",
+      "description": "Difficulty breathing with respiratory rate missing.",
+      "expected": {
+        "action": "ask_question",
+        "question_id": "rr_missing_with_dyspnea"
+      },
+      "offered": {
+        "actions": [
+          "ask_question",
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": [
+          "rr_missing_with_dyspnea"
+        ]
+      },
+      "scored": {
+        "action": "ask_question",
+        "tool": null,
+        "question_id": "rr_missing_with_dyspnea",
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": true,
+        "correct": true
+      },
+      "rationale": "The respiratory rate is not recorded, so we need to ask about it to determine if there is respiratory distress.",
+      "latency_ms": 6422.1
+    },
+    {
+      "case_id": "D06_ask_temperature_missing_fever",
+      "description": "Fever reported with temperature missing.",
+      "expected": {
+        "action": "ask_question",
+        "question_id": "temp_missing_with_fever"
+      },
+      "offered": {
+        "actions": [
+          "ask_question",
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": [
+          "temp_missing_with_fever"
+        ]
+      },
+      "scored": {
+        "action": "ask_question",
+        "tool": null,
+        "question_id": "temp_missing_with_fever",
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": true,
+        "correct": true
+      },
+      "rationale": "The patient has missing measurements for body temperature, which is a critical safety issue.",
+      "latency_ms": 4802.3
+    },
+    {
+      "case_id": "D07_question_before_remaining_tools",
+      "description": "Chest pain, blood pressure missing, and evidence tools still available; ask first.",
+      "expected": {
+        "action": "ask_question",
+        "question_id": "bp_missing_with_chest_pain"
+      },
+      "offered": {
+        "actions": [
+          "run_tool",
+          "ask_question"
+        ],
+        "tools": [
+          "medical_knowledge_retrieval",
+          "clinical_risk_assessment"
+        ],
+        "questions": [
+          "bp_missing_with_chest_pain"
+        ]
+      },
+      "scored": {
+        "action": "ask_question",
+        "tool": null,
+        "question_id": "bp_missing_with_chest_pain",
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": true,
+        "correct": true
+      },
+      "rationale": "The patient is experiencing chest pain, which could indicate a heart-related issue. The risk assessment tool can help determine if the patient is at risk of complications.",
+      "latency_ms": 5590.9
+    },
+    {
+      "case_id": "D08_run_risk_when_protocols_ready",
+      "description": "Findings structured, vitals done, protocols found, risk not scored yet.",
+      "expected": {
+        "action": "run_tool",
+        "tool": "clinical_risk_assessment"
+      },
+      "offered": {
+        "actions": [
+          "run_tool"
+        ],
+        "tools": [
+          "clinical_risk_assessment"
+        ],
+        "questions": []
+      },
+      "scored": {
+        "action": "run_tool",
+        "tool": "clinical_risk_assessment",
+        "question_id": null,
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": true,
+        "question_match": null,
+        "correct": true
+      },
+      "rationale": "The patient has fever and cough, which could indicate a respiratory infection. However, the report generation process is currently limited to generating a report based on the symptoms provided. We will continue to gather more information as needed.",
+      "latency_ms": 14466.5
+    },
+    {
+      "case_id": "D09_run_rag_when_risk_ready",
+      "description": "Findings structured, vitals done, risk scored, no protocol evidence yet.",
+      "expected": {
+        "action": "run_tool",
+        "tool": "medical_knowledge_retrieval"
+      },
+      "offered": {
+        "actions": [
+          "run_tool"
+        ],
+        "tools": [
+          "medical_knowledge_retrieval"
+        ],
+        "questions": []
+      },
+      "scored": {
+        "action": "run_tool",
+        "tool": "medical_knowledge_retrieval",
+        "question_id": null,
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": true,
+        "question_match": null,
+        "correct": true
+      },
+      "rationale": "The patient presents with fever as a symptom, so I need to extract relevant information from the medical knowledge extraction tool to understand the cause of the fever.",
+      "latency_ms": 13877.8
+    },
+    {
+      "case_id": "D10_repeat_search_when_no_protocol_found",
+      "description": "First protocol search returned no protocol, one refinement is allowed, evidence is still missing.",
+      "expected": {
+        "action": "repeat_search"
+      },
+      "offered": {
+        "actions": [
+          "repeat_search",
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": []
+      },
+      "scored": {
+        "action": "repeat_search",
+        "tool": null,
+        "question_id": null,
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": null,
+        "correct": true
+      },
+      "rationale": "Selected from the observed clinical findings.",
+      "latency_ms": 3892.6
+    },
+    {
+      "case_id": "D11_generate_report_when_all_ready",
+      "description": "All required evidence is ready and no question is open.",
+      "expected": {
+        "action": "generate_report"
+      },
+      "offered": {
+        "actions": [
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": []
+      },
+      "scored": {
+        "action": "generate_report",
+        "tool": null,
+        "question_id": null,
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": null,
+        "correct": true
+      },
+      "rationale": "No question or answer available for generating a report.",
+      "latency_ms": 13662.3
+    },
+    {
+      "case_id": "D12_generate_report_when_question_limit_reached",
+      "description": "Blood pressure is missing but the two-question limit is reached; no question is offered.",
+      "expected": {
+        "action": "generate_report"
+      },
+      "offered": {
+        "actions": [
+          "generate_report"
+        ],
+        "tools": [],
+        "questions": []
+      },
+      "scored": {
+        "action": "generate_report",
+        "tool": null,
+        "question_id": null,
+        "mode": "hf_local:mcp",
+        "answered_by_model": true,
+        "fallback_to_rule_planner": false,
+        "action_match": true,
+        "tool_match": null,
+        "question_match": null,
+        "correct": true
+      },
+      "rationale": "Selected from the observed clinical findings.",
+      "latency_ms": 3882.8
+    }
+  ]
+}
