@@ -82,7 +82,7 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
 1. Review the structured **Explainable Triage Report**:
    - Clinical Summary, Extracted Symptoms, Abnormal Observations, Warning Signs, Missing Information, Supporting Approved Protocols (RAG citations), Proposed Priority, and Explanation.
 2. Complete **Human-in-the-Loop Clinical Validation**:
-   - Enter your **Clinician Access Token** (from the server's `AGENTIX_CLINICIAN_TOKENS` setting). The server reads your clinician ID and role from the token; the page cannot choose them. Then choose an action:
+   - Enter your **Clinician Access Token** (from the server's `AGENTIX_CLINICIAN_TOKENS` setting) in the top bar (`Clinician token`) before you run an encounter, or in the report page. The server reads your clinician ID and role from the token; the page cannot choose them. Then choose an action:
      - **Approve**: Confirms the proposed assessment and persists the validated encounter.
      - **Modify Priority**: Records your **Modified Priority** (e.g., `ESI-1 Immediate`) and persists.
      - **Request Info**: Sends clinician notes/additional vitals back into the LangGraph workflow to re-evaluate.
@@ -155,9 +155,10 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
 ---
 
 ### Use Case 8: Role-Based Access Control (RBAC) & Audit Trail
-- **Missing Token:** `POST /api/triage/encounters/{id}/validate` without `Authorization: Bearer <token>` returns **`401 Unauthorized`**. A role field in the body does not change this.
+- **Missing Token:** Every route that starts, changes, reads or validates an encounter (run, upload, answer, validate, list, read, reports, audit, patient history, alerts) returns **`401 Unauthorized`** without `Authorization: Bearer <token>`. A role field in the body does not change this. Health, model status and synthetic sample/scenario routes stay open.
 - **Unauthorized Role:** A valid token for a role outside the allowed clinical roles returns **`403 Forbidden`**. An unknown token also returns **`403`**.
 - **Authorized Validation:** A valid physician token returns **`200 OK`**, sets the reviewer ID and role from the token (the body values are ignored), updates persistence (`TOOL_06`), and records events queryable at `GET /api/reports/{encounter_id}/audit`. Audit events live in process memory only; a restart clears them.
+- **Token limits:** Tokens are static demo strings with no expiry, no revocation and no record of who holds them. Changing a token needs a server restart. This is not hospital SSO.
 
 ---
 

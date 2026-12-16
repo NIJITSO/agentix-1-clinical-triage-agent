@@ -183,7 +183,7 @@ class RetrievedProtocol(BaseModel):
     document_id: str
     title: str
     category: str
-    approval_status: Literal["approved_protocol", "reference_guideline"]
+    approval_status: Literal["approved_protocol", "reference_guideline", "pending_review"]
     version: str
     effective_date: str
     passage: str

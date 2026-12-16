@@ -66,9 +66,11 @@ class Settings(BaseSettings):
     ner_model: str = "d4data/biomedical-ner-all"
     embedding_model: str = "pritamdeka/S-PubMedBert-MS-MARCO"
     hf_llm_model: str = "Qwen/Qwen2.5-0.5B-Instruct"
+    # Batch size for embedding calls. Keeps peak VRAM bounded on a 4 GB GPU.
+    embedding_batch_size: int = 8
 
     # RBAC / Security
-    # A verified bearer token is required for clinician validation endpoints.
+    # A verified bearer token is required for clinician and knowledge-base endpoints.
     require_auth_headers: bool = True
     # Comma-separated `token:actor_id:role` entries. The token is the secret.
     clinician_tokens: str = ""

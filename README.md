@@ -175,21 +175,28 @@ evaluation/
 
 | Method & path | Description |
 | :--- | :--- |
-| `GET /health` | Runtime status, reasoning mode, indexed protocol count |
-| `GET /api/patients/sample/p001` | Synthetic P001 intake payload |
-| `GET /api/patients/{id}/history` | Prior stored encounters |
-| `POST /api/triage/run?mode=agent\|baseline` | Run until a follow-up question or the clinician checkpoint |
-| `POST /api/triage/run/stream` | Same run, streamed as newline-delimited JSON progress events |
-| `POST /api/triage/encounters/{id}/answer` | Answer the open follow-up question; the agent reassesses |
-| `POST /api/triage/encounters/{id}/answer/stream` | Same reassessment, streamed as progress events |
+| `GET /health` | Runtime status, reasoning mode, indexed protocol count (open) |
+| `GET /api/patients/sample/p001` | Synthetic P001 intake payload (open) |
+| `GET /api/patients/scenarios` | Synthetic scenario list (open) |
+| `GET /api/patients/{id}/history` | Prior stored encounters. Needs `Authorization: Bearer <clinician token>` |
+| `POST /api/triage/run?mode=agent\|baseline` | Run until a follow-up question or the clinician checkpoint. Needs token |
+| `POST /api/triage/run/stream` | Same run, streamed as newline-delimited JSON progress events. Needs token |
+| `POST /api/triage/upload-image` | Store one intake image. Needs token |
+| `POST /api/triage/encounters/{id}/answer` | Answer the open follow-up question; the agent reassesses. Needs token |
+| `POST /api/triage/encounters/{id}/answer/stream` | Same reassessment, streamed as progress events. Needs token |
 | `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information`. Needs `Authorization: Bearer <clinician token>` |
 | `POST /api/triage/encounters/{id}/validate/stream` | Same decision, streamed as progress events. Same token required |
-| `GET /api/triage/encounters` | Recent encounters |
-| `GET /api/triage/encounters/{id}` | Live or persisted encounter |
-| `GET /api/triage/alerts` | Escalation alerts |
-| `WS /api/triage/ws/alerts` | Alert stream |
-| `GET /api/reports/{id}` | Report and trace |
-| `GET /api/reports/{id}/audit` | Audit events |
+| `GET /api/triage/encounters` | Recent encounters. Needs token |
+| `GET /api/triage/encounters/{id}` | Live or persisted encounter. Needs token |
+| `GET /api/triage/alerts` | Escalation alerts. Needs token |
+| `WS /api/triage/ws/alerts` | Alert stream. Needs `?token=<clinician token>` |
+| `GET /api/reports/{id}` | Report and trace. Needs token |
+| `GET /api/reports/{id}/audit` | Audit events. Needs token |
+| `POST /api/knowledge/documents` | Ingest a PDF, DOCX or TXT as `pending_review` RAG chunks. Needs token |
+| `GET /api/knowledge/documents` | List knowledge-base documents and approval status. Needs token |
+| `POST /api/knowledge/documents/{id}/approve` | Clinician review: flip `pending_review` to `approved_protocol`. Needs token |
+
+`GET /health`, the synthetic sample/scenario routes and `GET /api/system/models` stay open so the app can load. Every route that starts, changes, reads or validates an encounter needs a clinician token.
 
 ---
 
@@ -209,18 +216,42 @@ Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `1
 
 ### Clinician sign-in (prototype tokens)
 
-Validation endpoints need a verified bearer token. The server reads the token map
-from `AGENTIX_CLINICIAN_TOKENS` as comma-separated `token:actor_id:role` entries:
+Every route that touches an encounter needs a verified bearer token: run, upload,
+answer, validate, read, list, reports, audit, patient history and alerts.
+The server reads the token map from `AGENTIX_CLINICIAN_TOKENS` as comma-separated
+`token:actor_id:role` entries:
 
 ```
 AGENTIX_REQUIRE_AUTH_HEADERS=true
 AGENTIX_CLINICIAN_TOKENS=demo-physician-token:DR-DEMO-01:emergency_physician,demo-nurse-token:NURSE-DEMO-01:triage_nurse
 ```
 
-In the report page, type the token in **Clinician Access Token**. The server sets the
-reviewer ID and role from the token and ignores those fields in the request body.
+In the app, type the token in the **Clinician token** field in the top bar (or in
+**Clinician Access Token** on the report page). The server sets the reviewer ID and role
+from the token and ignores those fields in the request body.
 CORS allows only `AGENTIX_CORS_ALLOW_ORIGINS` (default `http://localhost:5173,http://127.0.0.1:5173`).
-This is prototype token auth, not hospital SSO.
+
+These tokens are static strings set by the server operator. They have no expiry, no
+revocation and no audit of who holds them. To change a token, edit the setting and
+restart the server. This is a demo access gate, not hospital SSO and not real
+authentication. The sample data routes stay open on purpose.
+
+### Knowledge-base document ingestion
+
+The **Model Stack** page has a small **Knowledge Base Documents (RAG)** panel. Upload a PDF,
+DOCX or TXT file with a title and category, plus the clinician token. Text extraction and
+chunking run on the CPU (PDF via `pypdf`, DOCX via `python-docx`, TXT passthrough). Chunks
+follow sentence boundaries, are about 250 words with about 15% overlap, and keep their page
+number as `[Page N]` in the passage.
+
+New documents always enter the same RAG index as `pending_review` and are written to
+`knowledge_base/pending_review/`. They do not count as protocol evidence for the report
+until a clinician clicks **Approve**. A citation to a pending document is flagged as an
+**unreviewed source** by the report verifier. Embedding runs through the existing
+`model_registry.embed()` path in batches of 8 (`AGENTIX_EMBEDDING_BATCH_SIZE`). If the
+embedding model is unavailable, BM25 + concept vectors still index and retrieve the
+document. Scanned PDF pages with no text layer are skipped with an explicit `not extracted`
+note; no OCR model is loaded.
 
 ### Free local model (no API key)
 
@@ -258,7 +289,7 @@ Ollama is an optional alternative, for a larger model on a bigger machine. See
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-80 tests pass. 1 real-model test skips unless the downloaded weights and the local model stack are enabled.
+87 tests pass. 1 real-model test skips unless the downloaded weights and the local model stack are enabled.
 GitHub Actions (`.github/workflows/ci.yml`) runs the tests and the frontend build on each push and pull request.
 
 ### Local LLM decision evaluation
@@ -272,8 +303,15 @@ the local Qwen model itself, run:
 
 It sends 12 ground-truth decision points through the real observation and option builders
 and scores the model's raw choices. A rule-planner fallback is counted as not answered by
-the model. Results go to `evaluation/results/llm_decision_eval.json` (`2026-12-15`: 11/12
-answered by the model, 10/12 exact, 2/4 tool selection, 5/5 question choice).
+the model. Results go to `evaluation/results/llm_decision_eval.json` (`2026-12-15`: 11 of 12
+answered by the model; 10 of 11 model-answered decisions correct; 10 of 12 exact overall;
+tool selection 2/4; question choice 5/5).
+
+The useful finding is what happens on a miss. The model is not reliable alone. Both misses
+were caught by deterministic layers: the NLP-first workflow guard and the option guard that
+falls back to the rule planner. A wrong model pick degrades to the fallback planner, not to
+a bad clinical action. Tool selection (2/4) is the weak point to keep measuring as more
+scripted cases are added; do not average it into one headline number.
 
 ---
 
@@ -285,11 +323,22 @@ answered by the model, 10/12 exact, 2/4 tool selection, 5/5 question choice).
 - The agent-vs-baseline comparison (`evaluation/results/agent_vs_pipeline_results.json`)
   used the deterministic planner for both arms. It measures the graph design only.
 - The local LLM decision evaluation (`evaluation/results/llm_decision_eval.json`, 12 synthetic
-  decision points) shows 10/12 exact choices: it answered 11 points, fell back to the rule
-  planner once, and skipped NLP before asking for blood pressure once. Tool selection was
-  2/4 and question choice 5/5. The sample is small and synthetic.
+  decision points) shows 10 of 11 model-answered decisions correct (10 of 12 overall): it
+  answered 11 points, fell back to the rule planner once, and skipped NLP before asking for
+  blood pressure once. Tool selection was 2/4 and question choice 5/5. Tool selection is the
+  weak point; the 12-point sample is small and synthetic, so do not quote it as a rate.
+  Both misses were absorbed by the deterministic guard and the rule-planner fallback, so a
+  model error degrades to the fallback planner and not to a bad clinical action.
+- Prototype tokens are static: no expiry, no revocation, no holder audit. They gate encounter
+  routes only. This is not hospital SSO.
+- Red-flag matching uses EN/FR synonym lists plus denial skipping. That is better recall,
+  not complete recall. The list is finite; test it on new ED note phrasings (for example a
+  synthetic or public dataset) and add missed phrases. This is the component that must never
+  depend on LLM judgment.
 - Paused checkpoints use `MemorySaver()` and the audit trail is in process memory. A server
   restart drops them.
+- Ingested documents start as `pending_review` and need clinician approval. There is no
+  rejection or delete flow yet, and OCR is not enabled for scanned PDF pages.
 - The evaluation uses 8 synthetic patients (9 runs) and 113 verified report claims. It shows
   agent behaviour, not clinical accuracy.
 - Missing data stays missing. The agent asks; it never fills a value itself.

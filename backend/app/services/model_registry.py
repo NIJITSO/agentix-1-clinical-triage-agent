@@ -307,26 +307,36 @@ class PretrainedModelRegistry:
         ]
 
     def embed(self, texts: list[str]) -> np.ndarray:
-        """Return L2-normalized sentence embeddings."""
+        """Return L2-normalized sentence embeddings.
+
+        Texts are embedded in batches of AGENTIX_EMBEDDING_BATCH_SIZE (default 8)
+        so a bulk ingestion job does not raise peak VRAM on a 4 GB GPU. The
+        vectors are the same as a single call would return.
+        """
         if not texts:
             return np.zeros((0, 1), dtype=float)
         tokenizer, model, device = self._load_embeddings()
+        batch_size = max(1, int(settings.embedding_batch_size or 8))
         try:
             import torch  # type: ignore
 
-            batch = tokenizer(
-                list(texts), padding=True, truncation=True, max_length=256, return_tensors="pt"
-            )
-            if device == "cuda":
-                batch = {k: v.to("cuda") for k, v in batch.items()}
-            with torch.inference_mode():
-                output = model(**batch)
-            mask = batch["attention_mask"].unsqueeze(-1).float()
-            summed = (output.last_hidden_state.float() * mask).sum(dim=1)
-            counts = mask.sum(dim=1).clamp(min=1e-6)
-            vectors = (summed / counts).cpu().numpy()
-            norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-            return np.divide(vectors, np.where(norms == 0, 1.0, norms))
+            chunks: list[np.ndarray] = []
+            for start in range(0, len(texts), batch_size):
+                batch_texts = list(texts[start : start + batch_size])
+                batch = tokenizer(
+                    batch_texts, padding=True, truncation=True, max_length=256, return_tensors="pt"
+                )
+                if device == "cuda":
+                    batch = {k: v.to("cuda") for k, v in batch.items()}
+                with torch.inference_mode():
+                    output = model(**batch)
+                mask = batch["attention_mask"].unsqueeze(-1).float()
+                summed = (output.last_hidden_state.float() * mask).sum(dim=1)
+                counts = mask.sum(dim=1).clamp(min=1e-6)
+                vectors = (summed / counts).cpu().numpy()
+                norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+                chunks.append(np.divide(vectors, np.where(norms == 0, 1.0, norms)))
+            return np.vstack(chunks)
         except Exception as exc:
             raise self._fail("biomedical_embeddings", exc) from exc
 

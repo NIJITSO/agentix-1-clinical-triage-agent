@@ -13,6 +13,26 @@ import type {
 
 export type ProgressListener = (event: ProgressEvent) => void;
 
+export interface KnowledgeDocumentSummary {
+  document_id: string;
+  title: string;
+  category: string;
+  approval_status: string;
+  version: string;
+  effective_date: string;
+  source_note: string;
+  chunk_count: number;
+}
+
+export interface KnowledgeIngestResponse {
+  document: KnowledgeDocumentSummary;
+  pages_extracted: number;
+  pages_not_extracted: number;
+  chunks: number;
+  indexed_chunks_total: number;
+  message: string;
+}
+
 const TOKEN_KEY = 'agentix_clinician_token';
 
 export function getClinicianToken(): string {
@@ -204,4 +224,38 @@ export const apiClient = {
 
   getAuditTrail: (encounterId: string) =>
     requestJson<{ encounter_id: string; events: AuditEvent[] }>(`/api/reports/${encounterId}/audit`),
+
+  listKnowledgeDocuments: () =>
+    requestJson<{ documents: KnowledgeDocumentSummary[] }>('/api/knowledge/documents'),
+
+  uploadKnowledgeDocument: async (fields: {
+    title: string;
+    category: string;
+    file: File;
+    version?: string;
+    effectiveDate?: string;
+  }): Promise<KnowledgeIngestResponse> => {
+    const form = new FormData();
+    form.append('file', fields.file);
+    form.append('title', fields.title);
+    form.append('category', fields.category);
+    if (fields.version) form.append('version', fields.version);
+    if (fields.effectiveDate) form.append('effective_date', fields.effectiveDate);
+    const resp = await fetch('/api/knowledge/documents', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: form,
+    });
+    if (!resp.ok) {
+      const detail = await resp.text();
+      throw new Error(`API ${resp.status}: ${detail}`);
+    }
+    return resp.json() as Promise<KnowledgeIngestResponse>;
+  },
+
+  approveKnowledgeDocument: (documentId: string) =>
+    requestJson<{ document: KnowledgeDocumentSummary; indexed_chunks_total: number }>(
+      `/api/knowledge/documents/${encodeURIComponent(documentId)}/approve`,
+      { method: 'POST' },
+    ),
 };

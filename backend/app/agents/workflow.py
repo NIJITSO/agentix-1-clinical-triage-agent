@@ -565,6 +565,20 @@ async def rag_node(state: TriageState) -> dict[str, Any]:
         payload = out.model_dump()
         payload["protocol_references"] = merged_refs
         payload["relevant_passages"] = merged_passages
+        # Keep the structured documents from earlier searches too, so the
+        # approval status of every cited passage stays visible.
+        previous_docs = (state.get("retrieved_protocols") or {}).get("retrieved_documents") or []
+        merged_docs: list[dict[str, Any]] = []
+        seen_docs: set[tuple[str, str]] = set()
+        for doc in list(previous_docs) + [d.model_dump() for d in out.retrieved_documents]:
+            if not isinstance(doc, dict):
+                continue
+            key = (str(doc.get("document_id")), str(doc.get("passage")))
+            if key in seen_docs:
+                continue
+            seen_docs.add(key)
+            merged_docs.append(doc)
+        payload["retrieved_documents"] = merged_docs
         emit_progress(
             f"Found {len(merged_refs)} protocol reference(s) for this case.",
             status="info",

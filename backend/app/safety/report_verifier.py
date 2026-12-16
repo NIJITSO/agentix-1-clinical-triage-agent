@@ -131,10 +131,45 @@ def _evidence(state: dict[str, Any]) -> dict[str, list[str]]:
     }
 
 
+def _pending_review_sources(state: dict[str, Any]) -> tuple[set[str], list[str]]:
+    """Document IDs and passage text that come from unreviewed ingestions."""
+    rag = state.get("retrieved_protocols") or {}
+    pending_ids: set[str] = set()
+    pending_passages: list[str] = []
+    for doc in rag.get("retrieved_documents") or []:
+        if isinstance(doc, dict) and str(doc.get("approval_status") or "") == "pending_review":
+            doc_id = str(doc.get("document_id") or "").strip()
+            if doc_id:
+                pending_ids.add(doc_id)
+            passage = str(doc.get("passage") or "").strip()
+            if passage:
+                pending_passages.append(passage)
+    for passage in _flatten(rag.get("relevant_passages")):
+        if "| pending_review]" in passage:
+            pending_passages.append(passage)
+            marker = passage.split(" v", 1)[0].lstrip("[").strip()
+            if marker:
+                pending_ids.add(marker)
+    return pending_ids, pending_passages
+
+
+def _cites_pending_review(claim: str, pending_ids: set[str], pending_passages: list[str]) -> bool:
+    claim_norm = _norm(claim)
+    if not claim_norm:
+        return False
+    for doc_id in pending_ids:
+        doc_norm = _norm(doc_id)
+        if doc_norm and (claim_norm.startswith(doc_norm) or doc_norm in claim_norm):
+            return True
+    return any(_norm(passage) in claim_norm for passage in pending_passages if _norm(passage))
+
+
 def verify_report(*, report: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     """Check each report statement against input, tool output or protocol evidence."""
     evidence = _evidence(state)
+    pending_ids, pending_passages = _pending_review_sources(state)
     unsupported: list[str] = []
+    unreviewed: list[str] = []
     checked = 0
 
     field_map = {
@@ -151,6 +186,13 @@ def verify_report(*, report: dict[str, Any], state: dict[str, Any]) -> dict[str,
             checked += 1
             if not _is_supported(str(claim), evidence[evidence_key]):
                 unsupported.append(f"{field}: {claim}")
+            elif _cites_pending_review(str(claim), pending_ids, pending_passages):
+                # Grounded in the passage, but not a reviewed protocol: flag it
+                # as an unreviewed source and never treat it as approved evidence.
+                unreviewed.append(f"{field}: {claim}")
+                unsupported.append(
+                    f"{field}: {claim} (unreviewed source: pending clinician review)"
+                )
 
     # The bounded synthesis must not introduce clinical terms outside the verified findings
     allowed_text = " ".join(
@@ -185,10 +227,13 @@ def verify_report(*, report: dict[str, Any], state: dict[str, Any]) -> dict[str,
                 unsupported.append(f"explanation: '{term}' is not in the verified evidence")
 
     unsupported = list(dict.fromkeys(unsupported))
+    unreviewed = list(dict.fromkeys(unreviewed))
     return {
         "supported": not unsupported,
         "claims_checked": checked,
         "unsupported": unsupported,
+        "unreviewed_citations": unreviewed,
+        "requires_review": bool(unreviewed),
         "retry_allowed": bool(unsupported),
         "source_counts": {
             "input_items": len(evidence["symptoms"]) - len(_flatten(state.get("reported_symptoms"))),

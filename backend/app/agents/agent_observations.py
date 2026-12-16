@@ -185,6 +185,23 @@ def build_follow_up_questions(state: dict[str, Any]) -> list[dict[str, Any]]:
     return candidates[:1]
 
 
+def has_approved_protocol_evidence(rag: dict[str, Any] | None) -> bool:
+    """True when retrieval returned evidence a clinician can rely on.
+
+    A passage from a pending_review document does not count as protocol evidence.
+    Empty retrieval keeps the old behaviour (retrieval ran, nothing was found).
+    """
+    if rag is None:
+        return False
+    documents = rag.get("retrieved_documents") or []
+    if documents:
+        return any(str(doc.get("approval_status") or "") != "pending_review" for doc in documents)
+    passages = rag.get("relevant_passages") or []
+    if passages:
+        return any("| pending_review]" not in str(p) for p in passages)
+    return True
+
+
 def build_agent_options(state: dict[str, Any], observations: dict[str, Any]) -> dict[str, Any]:
     """List the actions and tools the agent may choose from on this turn."""
     has_text = bool(
@@ -238,7 +255,7 @@ def build_agent_options(state: dict[str, Any], observations: dict[str, Any]) -> 
     # The report must carry protocol evidence and a risk score. The agent may
     # choose the order and skip optional tools, but not the evidence itself.
     evidence_ready = (
-        state.get("retrieved_protocols") is not None
+        has_approved_protocol_evidence(state.get("retrieved_protocols"))
         and state.get("risk_assessment") is not None
     )
     if not narrative_pending and (evidence_ready or not tools):

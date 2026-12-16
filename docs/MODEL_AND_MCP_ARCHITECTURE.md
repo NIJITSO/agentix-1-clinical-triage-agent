@@ -75,15 +75,19 @@ on top, needs more video memory or a smaller local LLM.
 | `AGENTIX_EMBEDDING_MODEL` | `pritamdeka/S-PubMedBert-MS-MARCO` | Retrieval embeddings |
 | `AGENTIX_HF_LLM_MODEL` | `Qwen/Qwen2.5-0.5B-Instruct` | Local LLM |
 | `AGENTIX_MODEL_DEVICE` | `auto` | `auto`, `cpu` or `cuda` |
+| `AGENTIX_EMBEDDING_BATCH_SIZE` | `8` | Texts per embedding call (bounds peak VRAM) |
 
 ## Endpoints
 
 - `GET /api/system/models` — MCP link state, model state, load time, device, LLM mode.
-- The UI page **Model Stack** shows the same data.
+- `POST /api/knowledge/documents` — ingest a PDF, DOCX or TXT document as `pending_review` chunks (Bearer token required).
+- `GET /api/knowledge/documents` — list indexed documents and their approval status (Bearer token required).
+- `POST /api/knowledge/documents/{id}/approve` — clinician review step: flip `pending_review` to `approved_protocol` (Bearer token required).
+- The UI page **Model Stack** shows the same data and has a small Knowledge Base upload/approval panel.
 
 ## Measured behaviour on this machine
 
-- Test suite: 80 passed, 1 skipped. The skipped test needs real weights and an
+- Test suite: 87 passed, 1 skipped. The skipped test needs real weights and an
   explicitly enabled model stack.
 - MCP server: connected, 10 tools, 0 transport failures.
 - Model load time (CUDA, cold): NER 5.2 s, embeddings 1.1 s, local LLM 2.9 s.
@@ -98,6 +102,17 @@ on top, needs more video memory or a smaller local LLM.
   decision trace names the mode of each step, so this is visible, not hidden.
 - GPU memory: 3.6–3.7 GB of 4.1 GB while all three models are ready. The image
   model is not loaded, and it may not fit beside them on a 4 GB card.
+- Document ingestion (`evaluation/measure_document_ingestion.py`, `2026-12-16`, GTX 1650 Super 4 GB, CUDA):
+  20-page synthetic protocol PDF produced 40 chunks (19 existing knowledge-base
+  chunks also in the index). Text extraction and chunking ran on CPU in `0.23 s`.
+  Reindexing all 59 chunks, with pretrained embeddings in batches of 8 plus BM25
+  and concept vectors, took `1.25 s`. Total: `1.48 s`.
+  While the biomedical NER, PubMedBERT embeddings and Qwen2.5-0.5B LLM were all
+  resident on CUDA, nvidia-smi showed `3158–3259 MiB` of `4096 MiB` used; the
+  highest peak was `34 MiB` above the resident baseline. No out-of-memory error
+  occurred while embedding ran beside the resident LLM. The chest X-ray model
+  stayed idle during this test. Ingestion still works if the embedding model is
+  unavailable: it falls back to BM25 + concept vectors (unit-tested).
 
 ## Start order
 

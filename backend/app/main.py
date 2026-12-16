@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.knowledge_routes import router as knowledge_router
 from app.api.patient_routes import router as patient_router
 from app.api.report_routes import router as report_router
 from app.api.system_routes import router as system_router
@@ -53,6 +54,7 @@ app.add_middleware(
 )
 
 app.include_router(patient_router)
+app.include_router(knowledge_router)
 app.include_router(triage_router)
 app.include_router(report_router)
 app.include_router(system_router)

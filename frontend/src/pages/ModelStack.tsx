@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Boxes, RefreshCw } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { apiClient, getClinicianToken, setClinicianToken } from '../api/client';
+import type { KnowledgeDocumentSummary } from '../api/client';
 import { ErrorBanner, LoadingState } from '../components/ui/FeedbackStates';
 import type { ModelRuntime, ModelStackReport } from '../types';
 
@@ -16,6 +17,24 @@ export const ModelStack: React.FC = () => {
   const [data, setData] = useState<ModelStackReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<KnowledgeDocumentSummary[]>([]);
+  const [token, setToken] = useState(() => getClinicianToken());
+  const [docTitle, setDocTitle] = useState('');
+  const [docCategory, setDocCategory] = useState('approved_triage_protocols');
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [kbBusy, setKbBusy] = useState(false);
+  const [kbMessage, setKbMessage] = useState<string | null>(null);
+  const [kbError, setKbError] = useState<string | null>(null);
+
+  const loadDocuments = useCallback(async () => {
+    try {
+      setDocuments((await apiClient.listKnowledgeDocuments()).documents);
+    } catch (err) {
+      if (getClinicianToken()) {
+        setKbError(err instanceof Error ? err.message : 'Cannot list knowledge-base documents.');
+      }
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -27,11 +46,65 @@ export const ModelStack: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+    void loadDocuments();
+  }, [loadDocuments]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleUpload = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setKbError(null);
+    setKbMessage(null);
+    if (!token.trim()) {
+      setKbError('A clinician access token is required to ingest a document.');
+      return;
+    }
+    if (!docTitle.trim() || !docFile) {
+      setKbError('A title and a file (PDF, DOCX or TXT) are required.');
+      return;
+    }
+    setClinicianToken(token.trim());
+    setKbBusy(true);
+    try {
+      const res = await apiClient.uploadKnowledgeDocument({
+        title: docTitle.trim(),
+        category: docCategory.trim() || 'approved_triage_protocols',
+        file: docFile,
+      });
+      setKbMessage(
+        `${res.document.document_id}: ${res.chunks} chunk(s) indexed as ${res.document.approval_status}. ${res.message}`,
+      );
+      setDocTitle('');
+      setDocFile(null);
+      void loadDocuments();
+    } catch (err) {
+      setKbError(err instanceof Error ? err.message : 'Document ingestion failed.');
+    } finally {
+      setKbBusy(false);
+    }
+  };
+
+  const handleApprove = async (documentId: string) => {
+    setKbError(null);
+    setKbMessage(null);
+    if (!token.trim()) {
+      setKbError('A clinician access token is required to approve a document.');
+      return;
+    }
+    setClinicianToken(token.trim());
+    setKbBusy(true);
+    try {
+      const res = await apiClient.approveKnowledgeDocument(documentId);
+      setKbMessage(`${res.document.document_id} is now ${res.document.approval_status}.`);
+      void loadDocuments();
+    } catch (err) {
+      setKbError(err instanceof Error ? err.message : 'Approval failed.');
+    } finally {
+      setKbBusy(false);
+    }
+  };
 
   const stateBadge = (model: ModelRuntime) => (
     <span
@@ -173,6 +246,122 @@ export const ModelStack: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </section>
+
+          <section className="panel" aria-labelledby="kb-heading">
+            <div className="panel-header">
+              <h2 id="kb-heading" className="panel-title">
+                Knowledge Base Documents (RAG)
+              </h2>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                {documents.length} DOCUMENTS
+              </span>
+            </div>
+            <div className="panel-body stack-md">
+              <form onSubmit={(e) => void handleUpload(e)} className="stack-md">
+                <div className="grid-3">
+                  <div>
+                    <label className="field-label" htmlFor="kb-title">Title</label>
+                    <input
+                      id="kb-title"
+                      className="input"
+                      placeholder="e.g. Sepsis Screening Protocol 2026"
+                      value={docTitle}
+                      onChange={(e) => setDocTitle(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="kb-category">Category</label>
+                    <input
+                      id="kb-category"
+                      className="input"
+                      value={docCategory}
+                      onChange={(e) => setDocCategory(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="kb-file">Document (PDF, DOCX, TXT)</label>
+                    <input
+                      id="kb-file"
+                      type="file"
+                      accept=".pdf,.docx,.txt,.md"
+                      className="input"
+                      onChange={(e) => setDocFile(e.target.files?.[0] ?? null)}
+                    />
+                  </div>
+                </div>
+                <div className="grid-3">
+                  <div>
+                    <label className="field-label" htmlFor="kb-token">Clinician Access Token *</label>
+                    <input
+                      id="kb-token"
+                      type="password"
+                      autoComplete="off"
+                      className="input mono"
+                      placeholder="Issued by the server (AGENTIX_CLINICIAN_TOKENS)"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={kbBusy}>
+                      {kbBusy ? 'Working...' : 'Ingest Document'}
+                    </button>
+                  </div>
+                </div>
+                <div className="field-hint">
+                  New documents are indexed as pending_review. They need clinician approval before
+                  they count as approved protocol evidence.
+                </div>
+              </form>
+
+              {kbError && <ErrorBanner title="Knowledge Base Error" message={kbError} />}
+              {kbMessage && (
+                <div className="mono" style={{ fontSize: 12, color: 'var(--status-success)' }}>
+                  {kbMessage}
+                </div>
+              )}
+
+              {documents.length > 0 && (
+                <div className="data-table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Document ID</th>
+                        <th>Title</th>
+                        <th>Status</th>
+                        <th>Chunks</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {documents.map((doc) => (
+                        <tr key={doc.document_id}>
+                          <td className="mono" style={{ fontSize: 11.5 }}>{doc.document_id}</td>
+                          <td>{doc.title}</td>
+                          <td className="mono" style={{ fontSize: 11.5 }}>{doc.approval_status}</td>
+                          <td className="mono tabular">{doc.chunk_count}</td>
+                          <td>
+                            {doc.approval_status === 'pending_review' ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={kbBusy}
+                                onClick={() => void handleApprove(doc.document_id)}
+                              >
+                                Approve
+                              </button>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </section>
 

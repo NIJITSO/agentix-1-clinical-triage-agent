@@ -18,7 +18,7 @@ Data: synthetic patient scenarios P001–P008 shipped with the app. No real pati
 
 ## 2. Test methods
 
-1. **Unit and integration tests.** `pytest -q` → 80 passed, 1 skipped.
+1. **Unit and integration tests.** `pytest -q` → 87 passed, 1 skipped.
    The skipped test needs the downloaded models and is opt-in.
 2. **Live business acceptance.** `evaluation/run_business_acceptance.py` runs
    every scripted scenario through the real API in agent mode. It answers the
