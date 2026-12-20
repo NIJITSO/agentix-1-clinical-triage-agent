@@ -1,6 +1,7 @@
 """High-level EmergencyTriageAgent service wrapping the compiled LangGraph workflow."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
@@ -71,6 +72,7 @@ class EmergencyTriageAgent:
             conflicting_findings=[],
             safety_status=SafetyStatus.ROUTINE,
             escalation_triggered=False,
+            escalated_rule_ids=[],
             escalation_records=[],
             vitals_fingerprint=None,
             agent_mode=mode,
@@ -269,9 +271,12 @@ class EmergencyTriageAgent:
                 else (
                     {"patient_id": state["patient_id"], "raw_vital_signs": state.get("raw_vital_signs")}
                     if existing is None
-                    else __import__("json").loads(existing.intake_json)
+                    else json.loads(existing.intake_json)
                 )
             )
+            intake_payload["clinical_notes"] = state.get("raw_clinical_notes")
+            vitals_key = "raw_vital_signs" if "raw_vital_signs" in intake_payload else "vital_signs"
+            intake_payload[vitals_key] = state.get("raw_vital_signs")
             safety_val = state.get("safety_status", SafetyStatus.ROUTINE)
             val_status = state.get("validation_status", ValidationStatus.PENDING_HUMAN_REVIEW)
             await repo.upsert_encounter(

@@ -182,21 +182,9 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
             vitals_analysis = out.model_dump()
             completed = _utc_now()
 
-            nlp_negated = (state.get("extracted_nlp") or {}).get("negated_symptoms", [])
-            nlp_reported = (state.get("extracted_nlp") or {}).get("symptoms", [])
-            conflicts = detect_clinical_contradictions(
-                reported_symptoms=nlp_reported,
-                negated_symptoms=nlp_negated,
-                vital_abnormalities=out.abnormal_findings,
-            )
-
             updates["vital_signs_analysis"] = vitals_analysis
             updates["vitals_fingerprint"] = fingerprint
             updates["missing_information"] = out.missing_measurements
-            known_conflicts = list(state.get("conflicting_findings") or [])
-            updates["conflicting_findings"] = [c for c in conflicts if c not in known_conflicts]
-            known_warnings = list(state.get("warning_signs") or [])
-            updates["warning_signs"] = [w for w in out.safety_alerts if w not in known_warnings]
 
             new_trace.append(
                 ToolExecutionRecord(
@@ -235,9 +223,20 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
             }
             vitals_analysis = updates["vital_signs_analysis"]
 
+    nlp = state.get("extracted_nlp") or {}
+    vitals_analysis = vitals_analysis or {}
+    warnings = list(dict.fromkeys(
+        (nlp.get("warning_signs") or []) + (vitals_analysis.get("safety_alerts") or [])
+    ))
+    updates["warning_signs"] = warnings
+    updates["conflicting_findings"] = detect_clinical_contradictions(
+        reported_symptoms=_symptoms(state),
+        negated_symptoms=nlp.get("negated_symptoms") or [],
+        vital_abnormalities=vitals_analysis.get("abnormal_findings") or [],
+    )
     eval_result = evaluate_clinical_guardrails(
         symptoms=_symptoms(state),
-        warning_signs=list(state.get("warning_signs") or []),
+        warning_signs=warnings,
         vital_signs=raw_vitals,
         vital_analysis=vitals_analysis,
         age=state.get("age"),
@@ -249,14 +248,16 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
         new_status = SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED
     updates["safety_status"] = new_status
 
-    if eval_result.should_escalate and not state.get("escalation_triggered", False):
+    escalated_rules = state.get("escalated_rule_ids") or []
+    new_rules = [rule for rule in eval_result.triggered_rules if rule not in escalated_rules]
+    if new_rules:
         try:
             escalation_payload, escalation_transport = await tool_gateway.call(
                 "clinical_escalation",
                 {
                     "patient_id": state["patient_id"],
                     "encounter_id": state["encounter_id"],
-                    "alert_type": eval_result.alert_type or "URGENT_CLINICAL_WARNING",
+                    "alert_type": new_rules[0],
                     "severity": "CRITICAL",
                     "evidence": eval_result.evidence,
                     "recipient_role": "authorized_clinical_staff",
@@ -265,10 +266,11 @@ async def safety_gate_node(state: TriageState) -> dict[str, Any]:
             escalation = EscalationOutput.model_validate(escalation_payload)
             completed = _utc_now()
             updates["escalation_triggered"] = True
+            updates["escalated_rule_ids"] = [*escalated_rules, *new_rules]
             updates["safety_status"] = SafetyStatus.URGENT_HUMAN_ASSESSMENT_REQUIRED
             updates["escalation_records"] = [escalation.model_dump(mode="json")]
             updates["execution_plan"] = [
-                f"SAFETY (outside agent): {', '.join(eval_result.triggered_rules)} -> "
+                f"SAFETY (outside agent): {', '.join(new_rules)} -> "
                 f"alert {escalation.alert_id} ({escalation.alert_type}) dispatched"
             ]
             new_trace.append(
@@ -426,7 +428,13 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
     }
 
     if action == "ask_question":
-        updates["pending_question"] = step.get("question")
+        question = step.get("question")
+        if question:
+            question = await llm_service.phrase_follow_up_question(
+                question=question, observations=observations
+            )
+            step["question"] = question
+        updates["pending_question"] = question
         updates["questions_asked"] = int(state.get("questions_asked", 0) or 0) + 1
     if action == "repeat_search":
         updates["rag_query_override"] = step.get("query")
@@ -485,7 +493,6 @@ async def nlp_node(state: TriageState) -> dict[str, Any]:
         completed = _utc_now()
         return {
             "extracted_nlp": out_dict,
-            "warning_signs": out.warning_signs,
             "tool_trace": [
                 ToolExecutionRecord(
                     tool_id="TOOL_01",
@@ -938,6 +945,9 @@ async def follow_up_question_node(state: TriageState) -> dict[str, Any]:
         "vital_signs_analysis": None,
         "vitals_fingerprint": None,
         "risk_assessment": None,
+        "retrieved_protocols": None,
+        "rag_search_count": 0,
+        "rag_query_override": None,
         "execution_plan": [
             f"follow-up: {record['id']} "
             + ("skipped by clinician" if skip else f"answered with {parsed or 'no parsed value'}")
@@ -1081,7 +1091,7 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
         updated_vitals = dict(state.get("raw_vital_signs") or {})
         if decision.get("additional_vital_signs"):
             updated_vitals.update(decision["additional_vital_signs"])
-        extra_notes = decision.get("additional_notes")
+        extra_notes = (decision.get("additional_notes") or "").strip()
         combined_notes = state.get("raw_clinical_notes") or ""
         if extra_notes:
             combined_notes = f"{combined_notes}\n[Clinician Addendum]: {extra_notes}".strip()
@@ -1089,9 +1099,14 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
         return {
             "raw_vital_signs": updated_vitals,
             "raw_clinical_notes": combined_notes or None,
+            "extracted_nlp": None if extra_notes else state.get("extracted_nlp"),
             "vital_signs_analysis": None,
             "vitals_fingerprint": None,
             "risk_assessment": None,
+            "retrieved_protocols": None,
+            "rag_search_count": 0,
+            "rag_query_override": None,
+            "iteration_count": 0,
             "triage_report": None,
             "verification": None,
             "verification_attempts": 0,
@@ -1215,10 +1230,20 @@ def route_from_verify(state: TriageState) -> Literal["report_node", "human_valid
     return "human_validation_node"
 
 
-def route_from_hitl(state: TriageState) -> Literal["orchestrator_node", "documentation_node"]:
+def route_from_hitl(state: TriageState) -> Literal["safety_gate_node", "documentation_node"]:
     if state.get("validation_status") == ValidationStatus.ADDITIONAL_INFO_REQUESTED:
-        return "orchestrator_node"
+        return "safety_gate_node"
     return "documentation_node"
+
+
+def route_from_safety(state: TriageState) -> Literal["nlp_node", "orchestrator_node"]:
+    if (
+        state.get("validation_status") == ValidationStatus.ADDITIONAL_INFO_REQUESTED
+        and state.get("extracted_nlp") is None
+        and state.get("raw_clinical_notes")
+    ):
+        return "nlp_node"
+    return "orchestrator_node"
 
 
 def build_triage_graph(checkpointer: Any = None):
@@ -1244,7 +1269,11 @@ def build_triage_graph(checkpointer: Any = None):
 
     graph.add_edge(START, "intake_node")
     graph.add_edge("intake_node", "safety_gate_node")
-    graph.add_edge("safety_gate_node", "orchestrator_node")
+    graph.add_conditional_edges(
+        "safety_gate_node",
+        route_from_safety,
+        {"nlp_node": "nlp_node", "orchestrator_node": "orchestrator_node"},
+    )
 
     graph.add_conditional_edges(
         "orchestrator_node",
@@ -1275,7 +1304,7 @@ def build_triage_graph(checkpointer: Any = None):
     graph.add_conditional_edges(
         "human_validation_node",
         route_from_hitl,
-        {"orchestrator_node": "orchestrator_node", "documentation_node": "documentation_node"},
+        {"safety_gate_node": "safety_gate_node", "documentation_node": "documentation_node"},
     )
     graph.add_edge("documentation_node", END)
 

@@ -28,6 +28,8 @@ available measurements, missing measurements, contradictions, warning signs and 
 
 The decisions are visible in the UI: what the agent knew, what it chose, and why.
 
+See the [three-patient dashboard demo](docs/USER_AND_BUSINESS_GUIDE.md#three-patient-queue-demo) for a browser walkthrough of how new vitals change the queue.
+
 ### Safety is outside the agent
 
 These always run, whatever the agent decides:
@@ -92,7 +94,7 @@ flowchart TD
     REPORT --> VERIFY["verify_node (input / tool / protocol support)"]
     VERIFY -->|"unsupported, first retry"| REPORT
     VERIFY -->|"supported or second attempt"| HITL["human_validation_node (interrupt)"]
-    HITL -->|"Request_additional_information"| ORCH
+    HITL -->|"Request additional information"| SAFETY
     HITL -->|"Approve / Modify / Reject"| DOC["documentation_node (TOOL_06 write)"]
     DOC --> END([END])
 ```
@@ -186,10 +188,12 @@ evaluation/
 | `POST /api/triage/encounters/{id}/answer/stream` | Same reassessment, streamed as progress events. Needs token |
 | `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information`. Needs `Authorization: Bearer <clinician token>` |
 | `POST /api/triage/encounters/{id}/validate/stream` | Same decision, streamed as progress events. Same token required |
-| `GET /api/triage/encounters` | Recent encounters. Needs token |
+| `GET /api/triage/encounters` | Up to 50 encounters ordered by safety status, then earliest arrival. Needs token |
 | `GET /api/triage/encounters/{id}` | Live or persisted encounter. Needs token |
 | `GET /api/triage/alerts` | Escalation alerts. Needs token |
-| `WS /api/triage/ws/alerts` | Alert stream. Needs `?token=<clinician token>` |
+| `POST /api/triage/alerts/{audit_reference}/claim` | Claim an unassigned alert as the signed-in clinician. Needs token |
+| `POST /api/triage/alerts/{audit_reference}/acknowledge` | Record acknowledgment by the clinician who claimed the alert. Needs token |
+| `WS /api/triage/ws/alerts` | Sends an alert snapshot on connection and after each client message. Needs `?token=<clinician token>` |
 | `GET /api/reports/{id}` | Report and trace. Needs token |
 | `GET /api/reports/{id}/audit` | Audit events. Needs token |
 | `POST /api/knowledge/documents` | Ingest a PDF, DOCX or TXT as `pending_review` RAG chunks. Needs token |
@@ -200,19 +204,33 @@ evaluation/
 
 ---
 
-## Run it
+## Run the portfolio demo
+
+Use Python 3.12 or newer and Node.js 22. The demo runs with synthetic patients, the deterministic planner, and MCP tools. It needs no model weights or API keys. For optional neural models, see [Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
+
+From the repository root, start the API in a PowerShell terminal.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --port 8000
+$env:AGENTIX_LLM_PROVIDER = 'deterministic'
+$env:AGENTIX_ENABLE_LOCAL_MODELS = 'false'
+$env:AGENTIX_ENABLE_IMAGING_MODELS = 'false'
+$env:AGENTIX_ENABLE_MCP_TOOLS = 'true'
+$env:AGENTIX_REQUIRE_AUTH_HEADERS = 'true'
+$env:AGENTIX_CLINICIAN_TOKENS = 'portfolio-demo-token:DEMO-CLINICIAN:emergency_physician'
+.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
 
+From the repository root, start the frontend in a second terminal.
+
+```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. The Vite proxy forwards `/api` and `/health` to `127.0.0.1:8000`.
+Open [the local app](http://localhost:5173), enter `portfolio-demo-token` in **Clinician token**, and press Enter. Follow the [three-patient walkthrough](docs/USER_AND_BUSINESS_GUIDE.md#three-patient-queue-demo) to see the queue change after reassessment.
 
 ### Clinician sign-in (prototype tokens)
 
@@ -335,8 +353,8 @@ scripted cases are added; do not average it into one headline number.
   not complete recall. The list is finite; test it on new ED note phrasings (for example a
   synthetic or public dataset) and add missed phrases. This is the component that must never
   depend on LLM judgment.
-- Paused checkpoints use `MemorySaver()` and the audit trail is in process memory. A server
-  restart drops them.
+- Paused checkpoints and some API audit events live in process memory. Escalations
+  and patient-record audit events are stored in the encounter database.
 - Ingested documents start as `pending_review` and need clinician approval. There is no
   rejection or delete flow yet, and OCR is not enabled for scanned PDF pages.
 - The evaluation uses 8 synthetic patients (9 runs) and 113 verified report claims. It shows

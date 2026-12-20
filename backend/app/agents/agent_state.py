@@ -40,10 +40,11 @@ class TriageState(TypedDict):
 
     # Cross-cutting clinical tracking
     missing_information: list[str]
-    warning_signs: Annotated[list[str], add]
-    conflicting_findings: Annotated[list[str], add]
+    warning_signs: list[str]
+    conflicting_findings: list[str]
     safety_status: SafetyStatus
     escalation_triggered: bool
+    escalated_rule_ids: list[str]
     escalation_records: Annotated[list[dict[str, Any]], add]
     vitals_fingerprint: Optional[str]
 

@@ -55,6 +55,19 @@ def validate_vital_plausibility(
     return validated, missing, invalid
 
 
+def usable_vital_measurements(
+    raw_vitals: dict[str, Any], analysis: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Use normalized measurements and exclude values the analyzer rejected."""
+    analysis = analysis or {}
+    measurements = {**raw_vitals, **analysis.get("validated_measurements", {})}
+    for issue in analysis.get("invalid_measurements", []):
+        field = issue.split(":", 1)[0]
+        if field in PLAUSIBLE_VITAL_BOUNDS:
+            measurements.pop(field, None)
+    return measurements
+
+
 def detect_clinical_contradictions(
     *,
     reported_symptoms: list[str],

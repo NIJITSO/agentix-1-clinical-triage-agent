@@ -43,7 +43,7 @@ export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
           Autonomous run: start the agent as soon as a scenario is loaded
         </label>
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          The local LLM chooses every tool. The safety layer still runs first.
+          Safety checks run before the agent chooses optional tools.
         </span>
       </div>
 

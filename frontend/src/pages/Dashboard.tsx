@@ -12,6 +12,7 @@ interface DashboardProps {
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
+  onAlertUpdated: (alert: EscalationAlert) => void;
   onSelectEncounter: (encounter: TriageEncounterResult) => void;
   onStartIntake: () => void;
 }
@@ -23,6 +24,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   loading,
   error,
   onRefresh,
+  onAlertUpdated,
   onSelectEncounter,
   onStartIntake,
 }) => {
@@ -33,8 +35,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
     (e) => e.safety_status === 'urgent_human_assessment_required',
   ).length;
 
-  // Extract latest real tool executions from the most recent encounter
-  const latestEncounter = encounters[0] ?? null;
+  const latestEncounter = encounters.reduce<TriageEncounterResult | null>((latest, encounter) => {
+    if (!latest?.updated_at) return encounter;
+    if (encounter.updated_at && Date.parse(encounter.updated_at) > Date.parse(latest.updated_at)) return encounter;
+    return latest;
+  }, null);
   const recentToolEvents = latestEncounter?.tool_trace ?? [];
 
   return (
@@ -61,7 +66,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Operational Counters (100% Real Data Only) */}
       <div className="grid-4">
         <div className="panel-blueprint" style={{ padding: '14px 16px' }}>
-          <div className="section-heading" style={{ marginBottom: 6 }}>Recorded Encounters</div>
+          <div className="section-heading" style={{ marginBottom: 6 }}>Encounters Shown</div>
           <div className="mono tabular" style={{ fontSize: 24, fontWeight: 600, color: 'var(--text-primary)' }}>
             {encounters.length}
           </div>
@@ -108,13 +113,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
       ) : (
         <div className="grid-asymmetric">
           {/* Left: Encounter Queue Table */}
-          <section className="panel" aria-labelledby="recent-encounters-heading">
+          <section className="panel" aria-labelledby="triage-queue-heading">
             <div className="panel-header">
-              <h2 id="recent-encounters-heading" className="panel-title">
-                Recent Triage Encounters
+              <h2 id="triage-queue-heading" className="panel-title">
+                Triage Queue
               </h2>
               <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                {encounters.length} TOTAL
+                {encounters.length} SHOWN
               </span>
             </div>
 
@@ -132,9 +137,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             ) : (
               <div className="data-table-wrap">
-                <table className="data-table">
+                <table className="data-table" aria-labelledby="triage-queue-heading">
+                  <caption className="triage-queue-caption">Urgency first. Earliest arrival first within each level.</caption>
                   <thead>
                     <tr>
+                      <th scope="col">Rank</th>
                       <th>Encounter</th>
                       <th>Patient</th>
                       <th>Safety Status</th>
@@ -144,11 +151,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {encounters.map((enc) => (
+                    {encounters.map((enc, index) => (
                       <tr
                         key={enc.encounter_id}
                         className={enc.safety_status === 'urgent_human_assessment_required' ? 'row-critical' : ''}
                       >
+                        <td className="mono tabular">{index + 1}</td>
                         <td className="mono" style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>
                           {enc.encounter_id}
                         </td>
@@ -185,13 +193,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
               safetyStatus={
                 alerts.length > 0 ? 'urgent_human_assessment_required' : 'routine'
               }
-              alerts={alerts.slice(0, 4)}
+              alerts={[...alerts].sort((a, b) =>
+                Number(Boolean(a.handoff?.acknowledged_at)) - Number(Boolean(b.handoff?.acknowledged_at)),
+              ).slice(0, 4)}
+              onAlertUpdated={onAlertUpdated}
             />
 
             <section className="panel" aria-labelledby="recent-activity-heading">
               <div className="panel-header">
                 <h2 id="recent-activity-heading" className="panel-title">
-                  Latest Agent Activity
+                  Latest Queue Activity
                 </h2>
                 {latestEncounter && (
                   <span className="mono" style={{ fontSize: 11, color: 'var(--accent-primary)' }}>

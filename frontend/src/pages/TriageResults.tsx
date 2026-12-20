@@ -9,13 +9,14 @@ import { RunProgressPanel } from '../components/RunProgressPanel';
 import { EmptyState } from '../components/ui/FeedbackStates';
 import { useLiveRun } from '../hooks/useLiveRun';
 import { SafetyStatusBadge, ValidationStatusBadge } from '../components/ui/StatusBadge';
-import type { FollowUpAnswerPayload, TriageEncounterResult } from '../types';
+import type { EscalationAlert, FollowUpAnswerPayload, TriageEncounterResult } from '../types';
 
 interface TriageResultsProps {
   encounter: TriageEncounterResult | null;
   onOpenReport: () => void;
   onGoToIntake: () => void;
   onUpdated: (updated: TriageEncounterResult) => void;
+  onAlertUpdated: (alert: EscalationAlert) => void;
 }
 
 export const TriageResults: React.FC<TriageResultsProps> = ({
@@ -23,6 +24,7 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
   onOpenReport,
   onGoToIntake,
   onUpdated,
+  onAlertUpdated,
 }) => {
   const live = useLiveRun<TriageEncounterResult>();
 
@@ -60,9 +62,10 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
   };
 
   const report = encounter.triage_report;
-  const riskTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_05');
-  const vitalsTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_02');
-  const ragTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_04');
+  const latestFirst = [...encounter.tool_trace].reverse();
+  const riskTrace = latestFirst.find((t) => t.tool_id === 'TOOL_05');
+  const vitalsTrace = latestFirst.find((t) => t.tool_id === 'TOOL_02');
+  const ragTrace = latestFirst.find((t) => t.tool_id === 'TOOL_04');
   const imageTrace = encounter.tool_trace.find((t) => t.tool_id === 'TOOL_03');
   const imageFindings = Array.isArray(imageTrace?.output_summary?.candidate_findings)
     ? (imageTrace.output_summary.candidate_findings as string[])
@@ -131,6 +134,7 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
         safetyStatus={encounter.safety_status}
         alerts={encounter.escalation_records}
         errors={encounter.errors}
+        onAlertUpdated={onAlertUpdated}
       />
 
       {/* 3. Agent Follow-Up Question */}

@@ -74,6 +74,7 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
    - Badge shows `routine`, `elevated_attention`, or `urgent_human_assessment_required`.
    - Any `CRITICAL` alert from `TOOL_08` displays its Alert ID, triggered evidence, recipient role, and Audit Reference.
    - Any tool errors are explicitly listed if a tool failed.
+   - Select **Claim alert** to take ownership, then **Acknowledge** to record that you saw it. The alert shows the owner and acknowledgment time. Clinical report sign-off remains a separate action.
 2. Inspect **EmergencyTriageAgent Execution Trace**:
    - View the ordered **Orchestrator Planning Steps** and every **Tool Invocation** card (`success`, `failed`, or `skipped`) with its structured JSON output.
 3. Click **"Review Clinical Report & Validate"** to move to Step 3.
@@ -85,11 +86,26 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
    - Enter your **Clinician Access Token** (from the server's `AGENTIX_CLINICIAN_TOKENS` setting) in the top bar (`Clinician token`) before you run an encounter, or in the report page. The server reads your clinician ID and role from the token; the page cannot choose them. Then choose an action:
      - **Approve**: Confirms the proposed assessment and persists the validated encounter.
      - **Modify Priority**: Records your **Modified Priority** (e.g., `ESI-1 Immediate`) and persists.
-     - **Request Info**: Sends clinician notes/additional vitals back into the LangGraph workflow to re-evaluate.
+     - **Request Info**: Sends new notes and measurements back through safety reassessment, refreshes the evidence and proposed priority, and returns the encounter for review.
      - **Reject**: Rejects the proposed assessment with justification notes and logs to the audit trail.
 
 ### Step 4 — **Dashboard** (`frontend/src/pages/Dashboard.tsx`)
-- View backend runtime info (`llm_mode` and `indexed_protocol_chunks`), recent escalation alerts, and the encounter history table (`Inspect` any row to open its trace and report).
+- The triage queue shows urgent encounters first, then elevated attention, then routine. Within each level, earlier arrivals come first. The queue shows up to 50 encounters and updates after a reassessment from this workstation. Use **Refresh** to check for changes made elsewhere.
+- Select **Inspect** to open an encounter's trace and report. Its system-assessed safety status determines queue position. Report validation and alert acknowledgment are shown separately.
+
+#### Three-patient queue demo
+
+Create these synthetic patients in A, B, C order. Use age 34, the note `Mild cough.`, blood pressure 120/78, respiratory rate 16, and temperature 37 °C for all three. Leave the other intake fields blank.
+
+| Patient | Initial SpO₂ | Heart rate | Starting rank |
+| --- | ---: | ---: | ---: |
+| QUEUE-A | 98% | 78 bpm | 3, routine |
+| QUEUE-B | 90% | 78 bpm | 1, urgent |
+| QUEUE-C | 98% | 110 bpm | 2, elevated |
+
+In **Overview**, inspect QUEUE-A and select **Review Report & Validate**. Enter 88 in the additional SpO₂ field, submit **Request Additional Info**, and wait for reassessment. Open **Overview** again. QUEUE-A now ranks first because it is urgent and arrived before QUEUE-B. [Before reassessment](assets/triage-queue-before.png) · [After reassessment](assets/triage-queue-after.png)
+
+Run the API regression with `python -m pytest -q tests/test_mcp_end_to_end.py -k triage_queue_promotes` from the project's Python environment. It uses an isolated database and a real MCP subprocess with deterministic evaluation.
 
 ---
 

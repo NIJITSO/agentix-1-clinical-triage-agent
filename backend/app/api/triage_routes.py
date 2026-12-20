@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 from uuid import uuid4
@@ -12,13 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.triage_agent import PendingFollowUpError, triage_agent
 from app.config import settings
-from app.database.connection import get_db_session
-from app.database.repositories import EncounterRepository
+from app.database.connection import AlertHandoffORM, AsyncSessionLocal, get_db_session
+from app.database.repositories import AlertHandoffConflict, EncounterRepository
 from app.models.patient import PatientIntakeRequest
 from app.models.triage import FollowUpAnswer, HumanValidationAction
-from app.safety.audit import verify_clinical_role
-from app.safety.auth import ClinicianIdentity, require_clinician, resolve_bearer_token
-from app.tools.escalation_tool import ACTIVE_ALERTS
+from app.safety.audit import AuditEvent, verify_clinical_role
+from app.safety.auth import ClinicianIdentity, require_clinician
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
 
@@ -213,7 +213,7 @@ async def list_triage_encounters(
     session: AsyncSession = Depends(get_db_session),
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
-    """List recent triage encounters for the clinical monitoring dashboard."""
+    """List encounters by safety status and then by arrival for the dashboard."""
     repo = EncounterRepository(session)
     records = await repo.list_encounters(limit=50)
     return {
@@ -227,7 +227,7 @@ async def list_triage_encounters(
                 "report": json.loads(rec.report_json) if rec.report_json else None,
                 "tool_trace": json.loads(rec.tool_trace_json) if rec.tool_trace_json else [],
                 "human_decision": json.loads(rec.human_decision_json) if rec.human_decision_json else None,
-                "updated_at": rec.updated_at.isoformat(),
+                "updated_at": _utc_timestamp(rec.updated_at),
             }
             for rec in records
         ]
@@ -243,6 +243,8 @@ async def get_triage_encounter(
     """Retrieve live or persisted state for a specific encounter."""
     live = await triage_agent.get_encounter_state(encounter_id)
     if live is not None:
+        snapshot = await _alert_snapshot(identity, encounter_id)
+        live["escalation_records"] = snapshot["alerts"]
         return live
 
     repo = EncounterRepository(session)
@@ -250,6 +252,7 @@ async def get_triage_encounter(
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Encounter '{encounter_id}' not found.")
 
+    snapshot = await _alert_snapshot(identity, encounter_id)
     return {
         "encounter_id": rec.encounter_id,
         "patient_id": rec.patient_id,
@@ -258,7 +261,7 @@ async def get_triage_encounter(
         "safety_status": rec.safety_status,
         "validation_status": rec.validation_status,
         "escalation_triggered": rec.safety_status == "urgent_human_assessment_required",
-        "escalation_records": [],
+        "escalation_records": snapshot["alerts"],
         "execution_plan": [],
         "tool_trace": json.loads(rec.tool_trace_json) if rec.tool_trace_json else [],
         "triage_report": json.loads(rec.report_json) if rec.report_json else None,
@@ -277,28 +280,83 @@ async def get_active_alerts(
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """Return recent clinical escalation notifications dispatched by TOOL_08."""
-    return {"alerts": ACTIVE_ALERTS}
+    return await _alert_snapshot(identity)
+
+
+def _utc_timestamp(value: datetime) -> str:
+    utc = value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return utc.isoformat()
+
+
+def _alert_item(event: AuditEvent, handoff: AlertHandoffORM | None, actor_id: str | None) -> dict:
+    alert = {
+        "patient_id": event.patient_id,
+        "encounter_id": event.encounter_id,
+        **event.details,
+        "timestamp": event.model_dump(mode="json")["timestamp"],
+        "audit_reference": event.audit_id,
+    }
+    if handoff is not None:
+        alert["handoff"] = {
+            "owner_id": handoff.owner_id,
+            "owner_role": handoff.owner_role,
+            "claimed_at": _utc_timestamp(handoff.claimed_at),
+            "acknowledged_at": _utc_timestamp(handoff.acknowledged_at) if handoff.acknowledged_at else None,
+            "owned_by_you": handoff.owner_id == actor_id,
+        }
+    return alert
+
+
+async def _alert_snapshot(identity: ClinicianIdentity | None, encounter_id: str | None = None) -> dict:
+    async with AsyncSessionLocal() as session:
+        repo = EncounterRepository(session)
+        events = await repo.list_escalation_events(encounter_id)
+        handoffs = await repo.list_alert_handoffs([event.audit_id for event in events])
+    return {
+        "alerts": [
+            _alert_item(event, handoffs.get(event.audit_id), identity.actor_id if identity else None)
+            for event in events
+        ]
+    }
+
+
+@router.post("/alerts/{audit_reference}/{action}")
+async def update_alert_handoff(
+    audit_reference: str,
+    action: Literal["claim", "acknowledge"],
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """Claim an unassigned alert or acknowledge an alert you own."""
+    if identity is None:
+        raise HTTPException(status_code=401, detail="A clinician token is required for alert handoff.")
+    try:
+        event, handoff = await EncounterRepository(session).update_alert_handoff(
+            reference=audit_reference, action=action, actor_id=identity.actor_id, actor_role=identity.role
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Escalation alert not found.") from exc
+    except AlertHandoffConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _alert_item(event, handoff, identity.actor_id)
 
 
 @router.websocket("/ws/alerts")
 async def alerts_websocket(websocket: WebSocket) -> None:
     """Stream the escalation alert snapshot. Needs `?token=<clinician token>`."""
-    if settings.require_auth_headers:
-        token = websocket.query_params.get("token")
-        identity = None
-        if token:
-            try:
-                identity = resolve_bearer_token(f"Bearer {token}")
-            except HTTPException:
-                identity = None
-        if identity is None or not verify_clinical_role(identity.role):
+    identity = None
+    token = websocket.query_params.get("token")
+    if settings.require_auth_headers or token:
+        try:
+            identity = require_clinician(f"Bearer {token}" if token else None)
+        except HTTPException:
             await websocket.close(code=1008)
             return
     await websocket.accept()
     try:
-        await websocket.send_json({"alerts": ACTIVE_ALERTS})
+        await websocket.send_json(await _alert_snapshot(identity))
         while True:
             await websocket.receive_text()
-            await websocket.send_json({"alerts": ACTIVE_ALERTS})
+            await websocket.send_json(await _alert_snapshot(identity))
     except WebSocketDisconnect:
         return

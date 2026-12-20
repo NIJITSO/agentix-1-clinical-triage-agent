@@ -39,15 +39,7 @@ async def run_patient_record_manager(input_data: PatientRecordInput) -> dict[str
                 event_type="PATIENT_RECORD_READ",
                 details={"prior_encounters_count": len(history)},
             )
-            await repo.write_audit_log(
-                audit_id=audit_event.audit_id,
-                encounter_id=audit_event.encounter_id,
-                patient_id=audit_event.patient_id,
-                actor_id=audit_event.actor_id,
-                actor_role=audit_event.actor_role,
-                event_type=audit_event.event_type,
-                details=audit_event.details,
-            )
+            await repo.write_audit_log(audit_event)
             return {
                 "patient_record": {
                     "patient_id": input_data.patient_id,
@@ -97,15 +89,7 @@ async def run_patient_record_manager(input_data: PatientRecordInput) -> dict[str
             event_type="PATIENT_RECORD_WRITE",
             details={"validation_status": record.validation_status, "safety_status": record.safety_status},
         )
-        await repo.write_audit_log(
-            audit_id=audit_event.audit_id,
-            encounter_id=audit_event.encounter_id,
-            patient_id=audit_event.patient_id,
-            actor_id=audit_event.actor_id,
-            actor_role=audit_event.actor_role,
-            event_type=audit_event.event_type,
-            details=audit_event.details,
-        )
+        await repo.write_audit_log(audit_event)
         return {
             "patient_record": {"patient_id": record.patient_id},
             "encounter_information": {

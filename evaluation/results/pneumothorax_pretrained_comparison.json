@@ -1,0 +1,321 @@
+{
+  "title": "Pneumothorax pretrained checkpoint comparison",
+  "labels_and_data": {
+    "nih": {
+      "dataset": "433-image subset of the 1,962-image NIH ChestX-ray14 Google Four Findings Expert Labels test split",
+      "selection": "Before the specialist scored NIH, excluded all images listed as in its final multisource fine-tuning. Retained all 33 remaining positive films, and selected 400 of the remaining 947 negatives uniformly without replacement using Python Random seed 20261220 on sorted filenames.",
+      "labels": "Adjudicated findings from three radiologists per X-ray",
+      "label_source": "https://doi.org/10.1148/radiol.2019191293",
+      "training_overlap": "NIH was a published training source for all three checkpoints. The EfficientNet authors list 982 exact NIH images in final multisource fine-tuning. Exact image-level overlap for the two TorchXRayVision checkpoints was not verified. The comparison on NIH is not independent."
+    },
+    "ptx498": {
+      "dataset": "PTX-498 v2-fix, original image PNGs rather than segmentation overlays",
+      "source": "https://zenodo.org/records/8266529",
+      "labels": "Pneumothorax masks drawn by senior radiologists at three Shanghai hospitals.",
+      "training_overlap": "External to the published training sources of all three checkpoints. The EfficientNet authors previously included PTX-498 in their external evaluation.",
+      "limits": "All cases are positive, so false alarms, specificity, precision and AUROC cannot be estimated here."
+    }
+  },
+  "models": {
+    "densenet": {
+      "checkpoint": "TorchXRayVision densenet121-res224-all",
+      "source": "https://huggingface.co/torchxrayvision/densenet121-res224-all",
+      "rule": "App uses normalized scores rounded to four decimals, selects top five, and shows scores at least 0.50."
+    },
+    "resnet": {
+      "checkpoint": "TorchXRayVision resnet50-res512-all",
+      "source": "https://mlmed.org/torchxrayvision/models.html",
+      "training_sources": "PadChest, NIH, RSNA, SIIM, VinDr",
+      "rule": "The same app display logic and a separate score-only cutoff are reported at the checkpoint's normalized 0.50 operating point."
+    },
+    "efficientnet": {
+      "checkpoint": "effb5_ptx_multisource.keras",
+      "source": "https://github.com/santibacat/pneumothorax-detection-public-datasets/blob/main/MODELS.md",
+      "paper": "https://doi.org/10.3390/fi17070292",
+      "published_sha256": "f9067916ee76f8259fcb3b62fde92338c695a9ca77d119a325d575af65b68197",
+      "license": "CC BY-NC 4.0, non-commercial model weights",
+      "rule": "Score for the dedicated pneumothorax output; 0.50 and the 0.20 operating point from the pre-existing paper. Thresholds were not fitted to these cohorts.",
+      "runtime": "The checksum-verified Keras archive was loaded through Keras 3 after metadata-only compatibility changes. The published weights were then copied to an equivalent native PyTorch graph with the same layers. Comparing all three outputs on four films against the Keras implementation gave a maximum absolute difference of 0.000001073. Used the authors' nearest resize of 456x456 RGB pixel values in [0,255]."
+    }
+  },
+  "interpretation": "The false-alarm budget comparison is retrospective on NIH and does not establish deployable thresholds. No pooled sensitivity or false-alarm proportion across heterogeneous datasets is reported. Results are engineering benchmarks, not a clinical validation.",
+  "nih_specialist_training_overlap": {
+    "source": "https://github.com/santibacat/pneumothorax-detection-public-datasets/blob/main/splits/README.md",
+    "confirmed_in_multisource_finetuning": 982,
+    "overlapping_reference_positives": 162,
+    "overlapping_reference_negatives": 820,
+    "validation_split_reference_positives": 1,
+    "validation_split_reference_negatives": 62,
+    "source_nih_comparison_subset_false_alarms_and_misses": "See results.nih.operating_points.",
+    "limits": "The authors used this validation split during development, so it is not an independent estimate. Cases excluded from final fine-tuning may still have been seen in earlier backbone pretraining."
+  },
+  "additional_full_nih_results_for_xrv_models": {
+    "densenet_app_policy": {
+      "threshold": 0.5,
+      "true_positives": 19,
+      "false_negatives": 176,
+      "false_positives": 82,
+      "true_negatives": 1685,
+      "reference_positives": 195,
+      "reference_negatives": 1767,
+      "sensitivity": 0.09743589743589744,
+      "false_alarm_rate": 0.04640633842671194,
+      "precision": 0.18811881188118812
+    },
+    "resnet_app_policy": {
+      "threshold": 0.5,
+      "true_positives": 72,
+      "false_negatives": 123,
+      "false_positives": 41,
+      "true_negatives": 1726,
+      "reference_positives": 195,
+      "reference_negatives": 1767,
+      "sensitivity": 0.36923076923076925,
+      "false_alarm_rate": 0.02320316921335597,
+      "precision": 0.6371681415929203
+    },
+    "scope": "Includes both fine-tuning overlap and other NIH images; not the three-model comparison cohort."
+  },
+  "results": {
+    "nih": {
+      "images": 433,
+      "source_cohort_manifest_sha256": "a63f9c839a0ef50b7ae1b36bdcae9be4a030b0de2a99ad07fb31fbddb23dbed8",
+      "operating_points": {
+        "densenet_app_policy": {
+          "threshold": 0.5,
+          "true_positives": 0,
+          "false_negatives": 33,
+          "false_positives": 15,
+          "true_negatives": 385,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.0,
+          "false_alarm_rate": 0.0375,
+          "precision": 0.0
+        },
+        "densenet_ptx_only_0.50": {
+          "threshold": 0.5,
+          "true_positives": 30,
+          "false_negatives": 3,
+          "false_positives": 255,
+          "true_negatives": 145,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.9090909090909091,
+          "false_alarm_rate": 0.6375,
+          "precision": 0.10526315789473684
+        },
+        "resnet_app_policy": {
+          "threshold": 0.5,
+          "true_positives": 10,
+          "false_negatives": 23,
+          "false_positives": 9,
+          "true_negatives": 391,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.30303030303030304,
+          "false_alarm_rate": 0.0225,
+          "precision": 0.5263157894736842
+        },
+        "resnet_ptx_only_0.50": {
+          "threshold": 0.5,
+          "true_positives": 10,
+          "false_negatives": 23,
+          "false_positives": 9,
+          "true_negatives": 391,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.30303030303030304,
+          "false_alarm_rate": 0.0225,
+          "precision": 0.5263157894736842
+        },
+        "efficientnet_ptx_only_0.50": {
+          "threshold": 0.5,
+          "true_positives": 22,
+          "false_negatives": 11,
+          "false_positives": 34,
+          "true_negatives": 366,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.6666666666666666,
+          "false_alarm_rate": 0.085,
+          "precision": 0.39285714285714285
+        },
+        "efficientnet_ptx_only_0.20": {
+          "threshold": 0.2,
+          "true_positives": 26,
+          "false_negatives": 7,
+          "false_positives": 71,
+          "true_negatives": 329,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.7878787878787878,
+          "false_alarm_rate": 0.1775,
+          "precision": 0.26804123711340205
+        }
+      },
+      "score_auroc": {
+        "densenet": 0.7886363636363636,
+        "resnet": 0.8532575757575758,
+        "efficientnet": 0.8939393939393939
+      },
+      "retrospective_score_only_matching_at_most_densenet_app_false_alarms": {
+        "densenet": {
+          "threshold": 0.5297116041183473,
+          "true_positives": 7,
+          "false_negatives": 26,
+          "false_positives": 15,
+          "true_negatives": 385,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.21212121212121213,
+          "false_alarm_rate": 0.0375,
+          "precision": 0.3181818181818182
+        },
+        "resnet": {
+          "threshold": 0.3440601527690888,
+          "true_positives": 13,
+          "false_negatives": 20,
+          "false_positives": 15,
+          "true_negatives": 385,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.3939393939393939,
+          "false_alarm_rate": 0.0375,
+          "precision": 0.4642857142857143
+        },
+        "efficientnet": {
+          "threshold": 0.7172555923461915,
+          "true_positives": 16,
+          "false_negatives": 17,
+          "false_positives": 15,
+          "true_negatives": 385,
+          "reference_positives": 33,
+          "reference_negatives": 400,
+          "sensitivity": 0.48484848484848486,
+          "false_alarm_rate": 0.0375,
+          "precision": 0.5161290322580645
+        }
+      },
+      "selected_image_list_sha256": "366a57e6bae3baa65f74d293e008d9edc7eb2776751be7b70ada94748569f56a"
+    },
+    "ptx498": {
+      "images": 498,
+      "source_cohort_manifest_sha256": "d195141b2459d1753ce99a18c406f6c94dc5cc7693990f3ed360018514032de9",
+      "operating_points": {
+        "densenet_app_policy": {
+          "threshold": 0.5,
+          "true_positives": 97,
+          "false_negatives": 401,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.19477911646586346,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "densenet_ptx_only_0.50": {
+          "threshold": 0.5,
+          "true_positives": 274,
+          "false_negatives": 224,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.5502008032128514,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "resnet_app_policy": {
+          "threshold": 0.5,
+          "true_positives": 14,
+          "false_negatives": 484,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.028112449799196786,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "resnet_ptx_only_0.50": {
+          "threshold": 0.5,
+          "true_positives": 14,
+          "false_negatives": 484,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.028112449799196786,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "efficientnet_ptx_only_0.50": {
+          "threshold": 0.5,
+          "true_positives": 406,
+          "false_negatives": 92,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.8152610441767069,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "efficientnet_ptx_only_0.20": {
+          "threshold": 0.2,
+          "true_positives": 434,
+          "false_negatives": 64,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.8714859437751004,
+          "false_alarm_rate": null,
+          "precision": null
+        }
+      },
+      "score_auroc": null,
+      "retrospective_score_only_matching_at_most_densenet_app_false_alarms": null,
+      "nih_matched_cutoffs_applied_to_ptx498": {
+        "densenet": {
+          "threshold": 0.5297116041183473,
+          "true_positives": 10,
+          "false_negatives": 488,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.020080321285140562,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "resnet": {
+          "threshold": 0.3440601527690888,
+          "true_positives": 27,
+          "false_negatives": 471,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.05421686746987952,
+          "false_alarm_rate": null,
+          "precision": null
+        },
+        "efficientnet": {
+          "threshold": 0.7172555923461915,
+          "true_positives": 380,
+          "false_negatives": 118,
+          "false_positives": null,
+          "true_negatives": null,
+          "reference_positives": 498,
+          "reference_negatives": 0,
+          "sensitivity": 0.7630522088353414,
+          "false_alarm_rate": null,
+          "precision": null
+        }
+      }
+    }
+  }
+}

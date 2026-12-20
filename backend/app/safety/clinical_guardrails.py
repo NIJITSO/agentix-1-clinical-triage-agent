@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from app.models.triage import SafetyStatus
+from app.safety.data_validation import usable_vital_measurements
 
 
 @dataclass
@@ -180,13 +181,12 @@ def evaluate_clinical_guardrails(
     norm_warnings = _normalize_symptoms(warning_signs)
     combined_text = norm_symptoms | norm_warnings
 
-    # Vital sign extraction (validated measurements preferred, fallback to raw non-None)
-    validated = (vital_analysis or {}).get("validated_measurements", {})
-    spo2 = validated.get("oxygen_saturation", vital_signs.get("oxygen_saturation"))
-    hr = validated.get("heart_rate", vital_signs.get("heart_rate"))
-    sbp = validated.get("blood_pressure_systolic", vital_signs.get("blood_pressure_systolic"))
-    rr = validated.get("respiratory_rate", vital_signs.get("respiratory_rate"))
-    temp = validated.get("body_temperature", vital_signs.get("body_temperature"))
+    measurements = usable_vital_measurements(vital_signs, vital_analysis)
+    spo2 = measurements.get("oxygen_saturation")
+    hr = measurements.get("heart_rate")
+    sbp = measurements.get("blood_pressure_systolic")
+    rr = measurements.get("respiratory_rate")
+    temp = measurements.get("body_temperature")
 
     # Rule 1: Severe or clinically concerning hypoxemia
     if isinstance(spo2, (int, float)) and spo2 <= 92:
@@ -249,14 +249,15 @@ def evaluate_clinical_guardrails(
             evidence=evidence,
         )
 
-    if elevated_findings or (vital_analysis or {}).get("abnormal_findings"):
+    if elevated_findings or (vital_analysis or {}).get("abnormal_findings") or (vital_analysis or {}).get("invalid_measurements"):
         return GuardrailEvaluation(
             should_escalate=False,
             safety_status=SafetyStatus.ELEVATED_ATTENTION,
             alert_type=None,
             severity="HIGH" if elevated_findings else "MODERATE",
             triggered_rules=[],
-            evidence=elevated_findings or list((vital_analysis or {}).get("abnormal_findings", [])),
+            evidence=elevated_findings or list((vital_analysis or {}).get("abnormal_findings", []))
+            + list((vital_analysis or {}).get("invalid_measurements", [])),
         )
 
     return GuardrailEvaluation(

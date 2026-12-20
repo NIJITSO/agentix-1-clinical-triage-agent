@@ -10,22 +10,25 @@ interface SystemActivityProps {
   encounter: TriageEncounterResult | null;
   alerts: EscalationAlert[];
   onRefresh: () => void;
+  onAlertUpdated: (alert: EscalationAlert) => void;
 }
 
 export const SystemActivity: React.FC<SystemActivityProps> = ({
   encounter,
   alerts,
   onRefresh,
+  onAlertUpdated,
 }) => {
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [wsAlerts, setWsAlerts] = useState<EscalationAlert[] | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditRevision, setAuditRevision] = useState(0);
+  const token = getClinicianToken();
 
   useEffect(() => {
     let active = true;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const token = getClinicianToken();
     const wsUrl = `${protocol}//${window.location.host}/api/triage/ws/alerts${token ? `?token=${encodeURIComponent(token)}` : ''}`;
     let socket: WebSocket | null = null;
 
@@ -56,13 +59,23 @@ export const SystemActivity: React.FC<SystemActivityProps> = ({
       setWsConnected(false);
     }
 
+    const timer = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send('refresh');
+      } else {
+        void apiClient.getAlerts()
+          .then((result) => { if (active) setWsAlerts(result.alerts); })
+          .catch(() => { if (active) setWsAlerts(null); });
+      }
+    }, 5000);
     return () => {
       active = false;
-      if (socket && socket.readyState === WebSocket.OPEN) {
+      window.clearInterval(timer);
+      if (socket && socket.readyState < WebSocket.CLOSING) {
         socket.close();
       }
     };
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (!encounter) {
@@ -84,7 +97,7 @@ export const SystemActivity: React.FC<SystemActivityProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [encounter]);
+  }, [encounter, auditRevision, token]);
 
   const effectiveAlerts = wsAlerts ?? alerts;
 
@@ -110,6 +123,11 @@ export const SystemActivity: React.FC<SystemActivityProps> = ({
       <AlertPanel
         safetyStatus={effectiveAlerts.length > 0 ? 'urgent_human_assessment_required' : 'routine'}
         alerts={effectiveAlerts}
+        onAlertUpdated={(updated) => {
+          setWsAlerts(effectiveAlerts.map((alert) => alert.audit_reference === updated.audit_reference ? updated : alert));
+          setAuditRevision((revision) => revision + 1);
+          onAlertUpdated(updated);
+        }}
       />
 
       {encounter ? (
@@ -134,7 +152,7 @@ export const SystemActivity: React.FC<SystemActivityProps> = ({
               </div>
             ) : auditEvents.length === 0 ? (
               <div className="panel-body" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                No in-memory audit events recorded for this encounter in the current server session.
+                No audit events available for this encounter.
               </div>
             ) : (
               <div className="data-table-wrap">

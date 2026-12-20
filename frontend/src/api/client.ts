@@ -64,6 +64,11 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   });
   if (!resp.ok) {
     const detail = await resp.text();
+    if (resp.status === 401) {
+      throw new Error(
+        'Missing or invalid clinician token. Type a valid token in the Clinician token field in the top bar, then press Enter.',
+      );
+    }
     throw new Error(`API ${resp.status}: ${detail}`);
   }
   return resp.json() as Promise<T>;
@@ -114,6 +119,11 @@ async function postWithProgress<T>(
       return requestJson<T>(fallbackUrl, { method: 'POST', body: JSON.stringify(payload) });
     }
     const detail = await response.text();
+    if (response.status === 401) {
+      throw new Error(
+        'Missing or invalid clinician token. Type a valid token in the Clinician token field in the top bar, then press Enter.',
+      );
+    }
     throw new Error(`API ${response.status}: ${detail}`);
   }
 
@@ -221,6 +231,11 @@ export const apiClient = {
     requestJson<TriageEncounterResult>(`/api/triage/encounters/${encounterId}`),
 
   getAlerts: () => requestJson<{ alerts: EscalationAlert[] }>('/api/triage/alerts'),
+
+  updateAlertHandoff: (reference: string, action: 'claim' | 'acknowledge') =>
+    requestJson<EscalationAlert>(`/api/triage/alerts/${encodeURIComponent(reference)}/${action}`, {
+      method: 'POST',
+    }),
 
   getAuditTrail: (encounterId: string) =>
     requestJson<{ encounter_id: string; events: AuditEvent[] }>(`/api/reports/${encounterId}/audit`),

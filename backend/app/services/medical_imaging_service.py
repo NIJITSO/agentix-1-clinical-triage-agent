@@ -60,11 +60,27 @@ def _preprocess_standard_image(
     with Image.open(path) as probe:
         probe.verify()
 
+    warnings = []
+    intensity_window = None
     with Image.open(path) as img:
         transposed = ImageOps.exif_transpose(img)
         orientation_corrected = transposed is not img
         orig_w, orig_h = transposed.size
         orig_mode = transposed.mode
+
+        # Pillow's direct conversion to L or RGB clips integer samples above 255.
+        if orig_mode == "I" or orig_mode.startswith("I;16"):
+            pixels = np.asarray(transposed, dtype=np.float32)
+            low, high = np.percentile(pixels, (0.5, 99.5))
+            if low == high:
+                low, high = pixels.min(), pixels.max()
+            if low == high:
+                scaled = np.zeros_like(pixels, dtype=np.uint8)
+                warnings.append("The grayscale image has no intensity variation.")
+            else:
+                scaled = np.rint(np.clip((pixels - low) / (high - low), 0, 1) * 255).astype(np.uint8)
+            intensity_window = [float(low), float(high)]
+            transposed = Image.fromarray(scaled)
 
         if preserve_rgb:
             converted = transposed.convert("RGB")
@@ -97,8 +113,11 @@ def _preprocess_standard_image(
         "orientation_corrected": orientation_corrected,
         "photometric_inverted": False,
     }
+    if intensity_window is not None:
+        summary["grayscale_intensity_window"] = intensity_window
     return PreprocessedImageResult(
-        tensor=tensor, dicom_metadata={}, preprocessing_summary=summary, model_input=model_input
+        tensor=tensor, dicom_metadata={}, preprocessing_summary=summary,
+        warnings=warnings or None, model_input=model_input,
     )
 
 

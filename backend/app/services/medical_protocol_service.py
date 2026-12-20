@@ -19,6 +19,8 @@ class MedicalProtocolService:
         self._documents: dict[str, dict] = {}
         self._lock = threading.RLock()
         self._loaded = False
+        self._file_versions: dict[Path, tuple[int, int, int]] = {}
+        self._chunk_count = 0
 
     def _record_to_chunks(self, data: dict) -> list[IndexedChunk]:
         doc_id = data["document_id"]
@@ -55,20 +57,40 @@ class MedicalProtocolService:
             chunks.extend(self._record_to_chunks(data))
         self._index.build(chunks)
         self._loaded = True
-        return len(chunks)
+        self._chunk_count = len(chunks)
+        return self._chunk_count
 
-    def load_protocols(self) -> int:
+    def load_protocols(self, *, only_if_changed: bool = False) -> int:
         """Scan knowledge_base_dir and index all protocol & reference docs."""
-        documents: dict[str, dict] = {}
-        if self.knowledge_base_dir.exists():
+        with self._lock:
+            versions = {}
             for json_file in sorted(self.knowledge_base_dir.rglob("*.json")):
-                data = json.loads(json_file.read_text(encoding="utf-8"))
+                try:
+                    stat = json_file.stat()
+                except FileNotFoundError:
+                    # Approval may move a file between the directory scan and stat.
+                    continue
+                versions[json_file] = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            if only_if_changed and self._loaded and versions == self._file_versions:
+                return self._chunk_count
+
+            documents: dict[str, dict] = {}
+            for json_file in versions:
+                try:
+                    data = json.loads(json_file.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    continue
                 if "document_id" not in data or "title" not in data:
                     continue
-                documents[data["document_id"]] = data
-        with self._lock:
+                doc_id = data["document_id"]
+                # The approved copy is written before the pending copy is removed.
+                if data.get("approval_status") == "pending_review" and doc_id in documents:
+                    continue
+                documents[doc_id] = data
             self._documents = documents
-            return self._rebuild_index()
+            count = self._rebuild_index()
+            self._file_versions = versions
+            return count
 
     def add_document(self, record: dict) -> int:
         """Add or replace one document record and reindex without a restart."""
@@ -119,10 +141,10 @@ class MedicalProtocolService:
 
     def retrieve(self, query: str, top_k: int = 4) -> list[RetrievedProtocol]:
         """Return grounded protocol passages matching the clinical query."""
-        if not self._loaded:
-            self.load_protocols()
-
-        hits = self._index.search(query, top_k=top_k)
+        with self._lock:
+            if not self._loaded:
+                self.load_protocols()
+            hits = self._index.search(query, top_k=top_k)
         seen_docs: set[str] = set()
         results: list[RetrievedProtocol] = []
         for chunk, score in hits:

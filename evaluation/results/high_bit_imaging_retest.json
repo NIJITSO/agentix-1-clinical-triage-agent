@@ -1,0 +1,263 @@
+{
+  "title": "Agentix_1 16-bit PNG preprocessing retest",
+  "method": {
+    "checkpoint": "torchxrayvision:densenet121-res224-all",
+    "model_card": "https://huggingface.co/torchxrayvision/densenet121-res224-all",
+    "tool": "run_medical_image_analyzer",
+    "positive_prediction": "Target label displayed in candidate_findings, using the existing top-five, rounded-score cutoff of at least 0.50.",
+    "change": "16-bit grayscale PNG intensity values are rescaled before Pillow conversion using the 0.5th and 99.5th percentiles. A collapsed percentile window falls back to min/max. Ordinary 8-bit and DICOM paths are unaffected.",
+    "checkpoint_or_cutoff_tuning": false,
+    "clinical_scope": "Retrospective engineering evaluation against published radiologist labels. No known source overlap with checkpoint training. Not clinical validation."
+  },
+  "taix_ray": {
+    "dataset": "TAIX-Ray, official validation split, 512-pixel 16-bit bedside AP PNGs",
+    "dataset_url": "https://huggingface.co/datasets/TLAIM/TAIX-Ray",
+    "source_publication": "https://doi.org/10.1038/s41597-026-07271-7",
+    "sampling": "Split the 34,860-image validation set into 64 equal index strata. Chose a sampled contiguous window of 26 images in every stratum using Python Random seed 20261219, shuffled the 1,664 candidates using the same RNG, restricted to adults, and retained the first image per patient. The 433 adults are patient-disjoint from the previous benchmark, which sampled the official test split. This is not a simple random sample.",
+    "reference_labels": "Definite grade >=2 is positive. Grade 0 is negative. Grade 1 and not assessable are excluded. Bilateral targets are positive if either side is positive, negative if both sides are negative, and otherwise excluded.",
+    "old_conversion_control": "The same native 16-bit PNGs were copied with the previous Pillow convert('L') step applied before entering the tool. That reproduces the old clipping behavior while keeping the model and display logic fixed.",
+    "old_conversion": {
+      "dataset": "taix_old_conversion",
+      "checkpoint": "densenet121-res224-all",
+      "device": "cuda",
+      "requested_images": 433,
+      "downloaded_images": 433,
+      "scored_images": 433,
+      "inference_failures": [],
+      "app_output_policy": "top 5 rounded model scores >= 0.50",
+      "original_pil_modes": {
+        "L": 433
+      },
+      "preprocessed_mean_intensity_ge_0.95": 2,
+      "label_mapping": {
+        "Cardiomegaly": [
+          "Cardiomegaly"
+        ],
+        "Pleural effusion": [
+          "Effusion"
+        ],
+        "Lung opacity": [
+          "Lung Opacity"
+        ],
+        "Atelectasis": [
+          "Atelectasis"
+        ]
+      },
+      "per_finding": {
+        "Cardiomegaly": {
+          "true_positive": 70,
+          "false_negative": 113,
+          "false_positive": 97,
+          "true_negative": 100,
+          "reference_positive": 183,
+          "reference_negative": 197,
+          "excluded_uncertain_or_not_assessable": 53,
+          "sensitivity": 0.3825136612021858,
+          "sensitivity_95pct_wilson": [
+            0.3152008332994498,
+            0.45465752537850435
+          ],
+          "miss_rate": 0.6174863387978142,
+          "specificity": 0.5076142131979695,
+          "precision": 0.41916167664670656
+        },
+        "Pleural effusion": {
+          "true_positive": 0,
+          "false_negative": 216,
+          "false_positive": 0,
+          "true_negative": 156,
+          "reference_positive": 216,
+          "reference_negative": 156,
+          "excluded_uncertain_or_not_assessable": 61,
+          "sensitivity": 0.0,
+          "sensitivity_95pct_wilson": [
+            0,
+            0.01747376878456431
+          ],
+          "miss_rate": 1.0,
+          "specificity": 1.0,
+          "precision": null
+        },
+        "Lung opacity": {
+          "true_positive": 161,
+          "false_negative": 0,
+          "false_positive": 230,
+          "true_negative": 0,
+          "reference_positive": 161,
+          "reference_negative": 230,
+          "excluded_uncertain_or_not_assessable": 42,
+          "sensitivity": 1.0,
+          "sensitivity_95pct_wilson": [
+            0.976696039648177,
+            1
+          ],
+          "miss_rate": 0.0,
+          "specificity": 0.0,
+          "precision": 0.4117647058823529
+        },
+        "Atelectasis": {
+          "true_positive": 0,
+          "false_negative": 323,
+          "false_positive": 0,
+          "true_negative": 77,
+          "reference_positive": 323,
+          "reference_negative": 77,
+          "excluded_uncertain_or_not_assessable": 33,
+          "sensitivity": 0.0,
+          "sensitivity_95pct_wilson": [
+            0,
+            0.011753278897220798
+          ],
+          "miss_rate": 1.0,
+          "specificity": 1.0,
+          "precision": null
+        }
+      },
+      "cohort_manifest_sha256": "e8dc55c25a892ccc3095ee7d918c55ed71e191ae370bc994e61af0ca2e4e0028"
+    },
+    "fixed_conversion": {
+      "dataset": "taix",
+      "checkpoint": "densenet121-res224-all",
+      "device": "cuda",
+      "requested_images": 433,
+      "downloaded_images": 433,
+      "scored_images": 433,
+      "inference_failures": [],
+      "app_output_policy": "top 5 rounded model scores >= 0.50",
+      "original_pil_modes": {
+        "I;16": 433
+      },
+      "preprocessed_mean_intensity_ge_0.95": 0,
+      "label_mapping": {
+        "Cardiomegaly": [
+          "Cardiomegaly"
+        ],
+        "Pleural effusion": [
+          "Effusion"
+        ],
+        "Lung opacity": [
+          "Lung Opacity"
+        ],
+        "Atelectasis": [
+          "Atelectasis"
+        ]
+      },
+      "per_finding": {
+        "Cardiomegaly": {
+          "true_positive": 100,
+          "false_negative": 83,
+          "false_positive": 42,
+          "true_negative": 155,
+          "reference_positive": 183,
+          "reference_negative": 197,
+          "excluded_uncertain_or_not_assessable": 53,
+          "sensitivity": 0.546448087431694,
+          "sensitivity_95pct_wilson": [
+            0.4741029671445518,
+            0.6168832631455594
+          ],
+          "miss_rate": 0.453551912568306,
+          "specificity": 0.7868020304568528,
+          "precision": 0.704225352112676
+        },
+        "Pleural effusion": {
+          "true_positive": 179,
+          "false_negative": 37,
+          "false_positive": 51,
+          "true_negative": 105,
+          "reference_positive": 216,
+          "reference_negative": 156,
+          "excluded_uncertain_or_not_assessable": 61,
+          "sensitivity": 0.8287037037037037,
+          "sensitivity_95pct_wilson": [
+            0.7728255998850282,
+            0.8730944224880823
+          ],
+          "miss_rate": 0.1712962962962963,
+          "specificity": 0.6730769230769231,
+          "precision": 0.7782608695652173
+        },
+        "Lung opacity": {
+          "true_positive": 157,
+          "false_negative": 4,
+          "false_positive": 197,
+          "true_negative": 33,
+          "reference_positive": 161,
+          "reference_negative": 230,
+          "excluded_uncertain_or_not_assessable": 42,
+          "sensitivity": 0.9751552795031055,
+          "sensitivity_95pct_wilson": [
+            0.9378676444810962,
+            0.9902969149361153
+          ],
+          "miss_rate": 0.024844720496894408,
+          "specificity": 0.14347826086956522,
+          "precision": 0.4435028248587571
+        },
+        "Atelectasis": {
+          "true_positive": 231,
+          "false_negative": 92,
+          "false_positive": 49,
+          "true_negative": 28,
+          "reference_positive": 323,
+          "reference_negative": 77,
+          "excluded_uncertain_or_not_assessable": 33,
+          "sensitivity": 0.7151702786377709,
+          "sensitivity_95pct_wilson": [
+            0.6636458213904959,
+            0.7616368232946011
+          ],
+          "miss_rate": 0.2848297213622291,
+          "specificity": 0.36363636363636365,
+          "precision": 0.825
+        }
+      },
+      "cohort_manifest_sha256": "e8dc55c25a892ccc3095ee7d918c55ed71e191ae370bc994e61af0ca2e4e0028"
+    }
+  },
+  "ptx_498": {
+    "dataset": "PTX-498 v2-fix, raw image PNGs and paired non-empty masks, all 498",
+    "dataset_url": "https://zenodo.org/records/8266529",
+    "source_publication": "https://doi.org/10.1016/j.neucom.2021.05.029",
+    "reference_labels": "Two senior radiologists annotated pneumothorax contours. All cases have pneumothorax, so specificity, precision, and false-positive rate are not estimable in this dataset. The 8-bit PNG files exercise the unchanged preprocessing branch.",
+    "as_shipped_after_fix": {
+      "dataset": "ptx498",
+      "checkpoint": "densenet121-res224-all",
+      "device": "cuda",
+      "requested_images": 498,
+      "downloaded_images": 498,
+      "scored_images": 498,
+      "inference_failures": [],
+      "app_output_policy": "top 5 rounded model scores >= 0.50",
+      "original_pil_modes": {
+        "L": 498
+      },
+      "preprocessed_mean_intensity_ge_0.95": 0,
+      "label_mapping": {
+        "Pneumothorax": [
+          "Pneumothorax"
+        ]
+      },
+      "per_finding": {
+        "Pneumothorax": {
+          "true_positive": 97,
+          "false_negative": 401,
+          "false_positive": 0,
+          "true_negative": 0,
+          "reference_positive": 498,
+          "reference_negative": 0,
+          "excluded_uncertain_or_not_assessable": 0,
+          "sensitivity": 0.19477911646586346,
+          "sensitivity_95pct_wilson": [
+            0.1623875917498727,
+            0.23184340559660618
+          ],
+          "miss_rate": 0.8052208835341366,
+          "specificity": null,
+          "precision": null
+        }
+      },
+      "cohort_manifest_sha256": "d195141b2459d1753ce99a18c406f6c94dc5cc7693990f3ed360018514032de9"
+    }
+  }
+}

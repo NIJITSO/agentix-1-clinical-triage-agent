@@ -486,6 +486,155 @@ class LLMReasoningService:
             raw = self._parse_json_object(content)
             return self._normalize_step(raw, options=options, mode=f"hf_local:{transport}")
 
+    async def phrase_follow_up_question(
+        self,
+        *,
+        question: dict[str, Any],
+        observations: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Let the local model word the follow-up question and its reason.
+
+        The measurement to ask for (id and fields) stays fixed. Only the wording
+        changes, and only when the answer passes the grounding checks. Any failure
+        returns the original question unchanged.
+        """
+        if self.provider != "hf":
+            return dict(question)
+        labels = {
+            "blood_pressure_systolic": "blood pressure",
+            "blood_pressure_diastolic": "blood pressure",
+            "oxygen_saturation": "oxygen saturation (SpO2)",
+            "respiratory_rate": "respiratory rate",
+            "body_temperature": "body temperature",
+            "heart_rate": "heart rate",
+        }
+        needed = list(question.get("fields") or [])
+        targets = list(dict.fromkeys(labels.get(field, field) for field in needed))
+        evidence = json.dumps(observations, default=str)
+        symptoms_display = [
+            str(item).strip()
+            for item in (observations.get("symptoms") or [])
+            if str(item).strip()
+        ]
+        symptoms = [item.lower() for item in symptoms_display]
+        rules = (
+            "Rules: use only facts in the observations. The question asks only for the "
+            "missing measurement. The reason names the documented symptom(s) "
+            f"{symptoms} and says that the missing measurement is needed to check or "
+            "assess the patient safely. Never use the words diagnose, diagnosing, "
+            "diagnosis, suspected, likely, confirms or consistent with. Use no number "
+            "that is not in the observations. "
+            'Reply only with JSON: {"question": "...", "reason": "..."}'
+        )
+        example_symptom = symptoms_display[0] if symptoms_display else "the documented symptom"
+        example_target = targets[0] if targets else "the missing measurement"
+        prompt = (
+            "You write one short follow-up question for a triage clinician. "
+            f"Ask for this missing measurement only: {', '.join(targets)}.\n"
+            f"Example: {example_target} is not recorded. What is the patient's "
+            f"{example_target}? Reason example: {example_symptom} is documented, so "
+            f"the missing {example_target} must be measured to check the patient safely."
+            "\nVerified clinical observations: "
+            f"{evidence}\n"
+            "Return JSON with keys question and reason. "
+            f"{rules}"
+        )
+
+        def _accept(content: str) -> dict[str, Any] | None:
+            parsed = self._parse_json_object(content)
+            new_question = str(parsed.get("question") or "").strip()
+            new_reason = str(parsed.get("reason") or "").strip()
+            if not new_question or not new_reason:
+                return None
+            if len(new_question) > 240 or len(new_reason) > 320:
+                return None
+            combined = f"{new_question} {new_reason}".lower()
+            if any(
+                term in combined
+                for term in (
+                    "diagnos",
+                    "suspected",
+                    "likely",
+                    "consistent with",
+                    "indicative of",
+                    "confirms",
+                )
+            ):
+                logger.warning("Follow-up wording rejected (diagnosis term): %s", content[:300])
+                return None
+            allowed_numbers = set(re.findall(r"\d+(?:\.\d+)?", evidence))
+            allowed_numbers |= set(
+                re.findall(
+                    r"\d+(?:\.\d+)?",
+                    f"{question.get('question') or ''} {question.get('reason') or ''}",
+                )
+            )
+            if any(n not in allowed_numbers for n in re.findall(r"\d+(?:\.\d+)?", combined)):
+                logger.warning("Follow-up wording rejected (new number): %s", content[:300])
+                return None
+            if not all(target.split()[0] in combined for target in targets):
+                logger.warning("Follow-up wording rejected (wrong measurement): %s", content[:300])
+                return None
+            if symptoms and not any(symptom in combined for symptom in symptoms):
+                # The small model often leaves the symptom out. Add the verified
+                # symptom and observation context so the card stays patient-specific.
+                abnormal = [
+                    str(item).strip()
+                    for item in (observations.get("abnormal_observations") or [])
+                    if str(item).strip()
+                ]
+                context = f"Documented: {', '.join(symptoms_display[:3])}."
+                if abnormal:
+                    context += f" Observed: {'; '.join(abnormal[:2])}."
+                new_reason = f"{context} {new_reason}"
+                while len(new_reason) > 320:
+                    abnormal = abnormal[:-1]
+                    context = f"Documented: {', '.join(symptoms_display[:3])}."
+                    if abnormal:
+                        context += f" Observed: {'; '.join(abnormal[:2])}."
+                    candidate = f"{context} {new_reason}"
+                    if candidate == new_reason:
+                        new_reason = new_reason[:317].rstrip() + "..."
+                        break
+                    new_reason = candidate
+            updated = dict(question)
+            updated["question"] = new_question
+            updated["reason"] = new_reason
+            updated["llm_worded"] = True
+            return updated
+
+        try:
+            from app.services.tool_gateway import tool_gateway
+
+            system_message = {
+                "role": "system",
+                "content": "You are a careful clinical triage assistant. Reply with JSON only.",
+            }
+            messages = [system_message, {"role": "user", "content": prompt}]
+            content, _ = await tool_gateway.chat(messages, max_new_tokens=160)
+            accepted = _accept(content)
+            if accepted is None:
+                retry = messages + [
+                    {"role": "assistant", "content": (content or "")[:200]},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Your answer was rejected. Include one documented symptom from "
+                            f"{symptoms}, ask only for {', '.join(targets)}, and add no "
+                            'diagnosis or new number. Reply only with JSON: '
+                            '{"question": "...", "reason": "..."}'
+                        ),
+                    },
+                ]
+                content, _ = await tool_gateway.chat(retry, max_new_tokens=160)
+                accepted = _accept(content)
+            if accepted is not None:
+                return accepted
+            return dict(question)
+        except Exception as exc:
+            logger.warning("Local LLM follow-up wording failed, using template wording: %s", exc)
+            return dict(question)
+
     @staticmethod
     def _parse_json_object(text: str) -> dict[str, Any]:
         """Read the first JSON object in a model answer, fenced or not."""

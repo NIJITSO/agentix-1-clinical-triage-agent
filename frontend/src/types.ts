@@ -202,6 +202,13 @@ export interface EscalationAlert {
   notification_status: string;
   timestamp: string;
   audit_reference: string;
+  handoff?: {
+    owner_id: string;
+    owner_role: string;
+    claimed_at: string;
+    acknowledged_at: string | null;
+    owned_by_you: boolean;
+  };
 }
 
 export interface TriageEncounterResult {

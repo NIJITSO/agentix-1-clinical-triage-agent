@@ -35,20 +35,14 @@ export const PatientForm: React.FC<PatientFormProps> = ({
   onLoadScenario,
   onSubmit,
 }) => {
-  const [patientId, setPatientId] = useState(initialData?.patient_id ?? 'P001');
-  const [age, setAge] = useState<number | null>(initialData?.age ?? 58);
-  const [sex, setSex] = useState<'F' | 'M' | 'Other' | 'Unknown'>(initialData?.sex ?? 'M');
-  const [symptomsRaw, setSymptomsRaw] = useState(
-    initialData?.reported_symptoms.join(', ') ?? 'Chest pain, Difficulty breathing',
-  );
-  const [description, setDescription] = useState(
-    initialData?.patient_description ?? '58-year-old patient with chest pain and difficulty breathing.',
-  );
+  const [patientId, setPatientId] = useState(initialData?.patient_id ?? '');
+  const [age, setAge] = useState<number | null>(initialData?.age ?? null);
+  const [sex, setSex] = useState<'F' | 'M' | 'Other' | 'Unknown'>(initialData?.sex ?? 'Unknown');
+  const [symptomsRaw, setSymptomsRaw] = useState(initialData?.reported_symptoms.join(', ') ?? '');
+  const [description, setDescription] = useState(initialData?.patient_description ?? '');
   const [notes, setNotes] = useState(initialData?.clinical_notes ?? '');
   const [history, setHistory] = useState(initialData?.medical_history ?? '');
-  const [vitals, setVitals] = useState<VitalSignsInput>(
-    initialData?.vital_signs ?? { ...EMPTY_VITALS, age: 58, heart_rate: 115, oxygen_saturation: 91 },
-  );
+  const [vitals, setVitals] = useState<VitalSignsInput>(initialData?.vital_signs ?? { ...EMPTY_VITALS });
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioOption[]>([]);
@@ -61,7 +55,6 @@ export const PatientForm: React.FC<PatientFormProps> = ({
       .then((result) => setScenarios(result.scenarios))
       .catch(() => setScenarios([]));
   }, []);
-  const [imageType, setImageType] = useState<ImageReference['image_type']>('X-ray');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
 
@@ -72,7 +65,7 @@ export const PatientForm: React.FC<PatientFormProps> = ({
     setUploadingImage(true);
     setImageError(null);
     try {
-      const uploaded = await apiClient.uploadImage(file, imageType);
+      const uploaded = await apiClient.uploadImage(file, 'X-ray');
       setImageRef({
         image_path: uploaded.image_path,
         image_type: uploaded.image_type,
@@ -316,46 +309,28 @@ export const PatientForm: React.FC<PatientFormProps> = ({
         </div>
       </section>
 
-      {/* Section 3: Optional medical image (TOOL_03) */}
+      {/* Section 3: Optional chest X-ray (TOOL_03) */}
       <section className="panel" aria-labelledby="imaging-heading">
         <div className="panel-header">
           <h2 id="imaging-heading" className="panel-title">
-            Medical Image (optional)
+            Chest X-ray (optional)
           </h2>
-          <span className="panel-subtitle">Read by TOOL_03 when the agent needs it</span>
+          <span className="panel-subtitle">Experimental</span>
         </div>
         <div className="panel-body stack-md">
-          <div className="grid-2">
-            <div>
-              <label className="field-label" htmlFor="intake-image-type">
-                <span>Image type</span>
-              </label>
-              <select
-                id="intake-image-type"
-                className="select"
-                value={imageType}
-                onChange={(e) => setImageType(e.target.value as ImageReference['image_type'])}
-              >
-                <option value="X-ray">Chest X-ray</option>
-                <option value="CT">CT</option>
-                <option value="MRI">MRI</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-            <div>
-              <label className="field-label" htmlFor="intake-image">
-                <span>Attach image</span>
-                <span className="field-hint">PNG, JPEG or DICOM</span>
-              </label>
-              <input
-                id="intake-image"
-                type="file"
-                className="input"
-                accept=".png,.jpg,.jpeg,.dcm,.dicom"
-                onChange={(e) => void handleImageChange(e)}
-                disabled={uploadingImage}
-              />
-            </div>
+          <div>
+            <label className="field-label" htmlFor="intake-image">
+              <span>Attach chest X-ray</span>
+              <span className="field-hint">PNG, JPEG or DICOM</span>
+            </label>
+            <input
+              id="intake-image"
+              type="file"
+              className="input"
+              accept=".png,.jpg,.jpeg,.dcm,.dicom"
+              onChange={(e) => void handleImageChange(e)}
+              disabled={uploadingImage}
+            />
           </div>
           {uploadingImage && (
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>

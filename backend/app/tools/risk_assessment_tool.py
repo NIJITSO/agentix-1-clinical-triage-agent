@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.models.triage import RiskAssessmentOutput
 from app.safety.clinical_guardrails import evaluate_clinical_guardrails
+from app.safety.data_validation import usable_vital_measurements
 from app.services.clinical_scores_service import compute_clinical_scores
 
 
@@ -33,9 +34,7 @@ def run_risk_assessment(input_data: RiskAssessmentInput) -> RiskAssessmentOutput
         age=age,
     )
 
-    validated = (input_data.vital_analysis or {}).get("validated_measurements", {})
-    merged_vitals: dict[str, Any] = dict(input_data.vital_signs)
-    merged_vitals.update(validated)
+    merged_vitals = usable_vital_measurements(input_data.vital_signs, input_data.vital_analysis)
     if age is not None:
         merged_vitals["age"] = age
 

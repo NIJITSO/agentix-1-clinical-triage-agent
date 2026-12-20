@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import AsyncGenerator
 
-from sqlalchemy import Column, DateTime, String, Text
+from sqlalchemy import Column, DateTime, ForeignKey, String, Text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -44,6 +44,18 @@ class AuditLogORM(Base):
     event_type = Column(String(64), nullable=False)
     details_json = Column(Text, nullable=False)
     timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class AlertHandoffORM(Base):
+    """Clinician ownership of a persisted escalation."""
+
+    __tablename__ = "alert_handoffs"
+
+    audit_reference = Column(String(64), ForeignKey("audit_logs.audit_id"), primary_key=True)
+    owner_id = Column(String(64), nullable=False)
+    owner_role = Column(String(64), nullable=False)
+    claimed_at = Column(DateTime(timezone=True), nullable=False)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
 
 
 engine = create_async_engine(settings.database_url, echo=False, future=True)

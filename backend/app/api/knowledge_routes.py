@@ -60,6 +60,16 @@ def _find_document_file(document_id: str) -> Optional[Path]:
     return None
 
 
+def _write_document(target: Path, record: dict) -> None:
+    """Publish a complete JSON document for readers in both processes."""
+    temporary = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 @router.post("/documents", status_code=201)
 async def ingest_knowledge_document(
     file: UploadFile = File(...),
@@ -115,7 +125,7 @@ async def ingest_knowledge_document(
     target = pending_dir / f"{record['document_id']}.json"
     if target.exists():
         raise HTTPException(status_code=409, detail="document_id already exists in pending_review.")
-    await asyncio.to_thread(target.write_text, json.dumps(record, indent=2), encoding="utf-8")
+    await asyncio.to_thread(_write_document, target, record)
 
     indexed_chunks = await asyncio.to_thread(protocol_service.add_document, record)
 
@@ -181,7 +191,7 @@ async def approve_knowledge_document(
             status_code=409,
             detail=f"An approved file for '{document_id}' already exists.",
         )
-    await asyncio.to_thread(destination.write_text, json.dumps(updated, indent=2), encoding="utf-8")
+    await asyncio.to_thread(_write_document, destination, updated)
     # Remove the pending copy so the same document_id is not indexed twice.
     pending_copy = source_file.resolve() != destination.resolve()
     if pending_copy:

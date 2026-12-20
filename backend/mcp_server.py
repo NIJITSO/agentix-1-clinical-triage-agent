@@ -82,8 +82,10 @@ async def medical_image_analyzer(payload: dict[str, Any]) -> dict[str, Any]:
 @server.tool(name="medical_knowledge_retrieval")
 def medical_knowledge_retrieval(payload: dict[str, Any]) -> dict[str, Any]:
     """TOOL_04 Protocol retrieval over the approved knowledge base."""
+    from app.services.medical_protocol_service import protocol_service
     from app.tools.medical_rag_tool import MedicalRAGInput, run_medical_knowledge_retrieval
 
+    protocol_service.load_protocols(only_if_changed=True)
     return _json(run_medical_knowledge_retrieval(MedicalRAGInput(**payload)))
 
 
@@ -117,11 +119,11 @@ async def triage_report_generator(payload: dict[str, Any]) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- TOOL_08
 @server.tool(name="clinical_escalation")
-def clinical_escalation(payload: dict[str, Any]) -> dict[str, Any]:
+async def clinical_escalation(payload: dict[str, Any]) -> dict[str, Any]:
     """TOOL_08 Escalation: critical alert dispatch with audit trail."""
     from app.tools.escalation_tool import EscalationInput, run_clinical_escalation
 
-    return _json(run_clinical_escalation(EscalationInput(**payload)))
+    return _json(await run_clinical_escalation(EscalationInput(**payload)))
 
 
 # ------------------------------------------------------------- local LLM

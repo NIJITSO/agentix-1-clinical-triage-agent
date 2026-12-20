@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api/client';
 import { Sidebar, type NavRoute } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -19,8 +19,10 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const latestSync = useRef(0);
 
   const syncWorkstationData = useCallback(async () => {
+    const requestId = ++latestSync.current;
     setLoading(true);
     setSyncError(null);
     try {
@@ -29,13 +31,16 @@ export const App: React.FC = () => {
         apiClient.listEncounters(),
         apiClient.getAlerts(),
       ]);
+      if (requestId !== latestSync.current) return;
       setHealth(healthRes);
       setEncounters(encRes.encounters);
       setAlerts(alertRes.alerts);
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Unable to reach Agentix_1 backend');
+      if (requestId === latestSync.current) {
+        setSyncError(err instanceof Error ? err.message : 'Unable to reach Agentix_1 backend');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestSync.current) setLoading(false);
     }
   }, []);
 
@@ -61,7 +66,22 @@ export const App: React.FC = () => {
 
   const handleEncounterUpdated = (updated: TriageEncounterResult) => {
     setSelectedEncounter(updated);
+    if (updated.pending_question) setActiveRoute('results');
     void syncWorkstationData();
+  };
+
+  const handleAlertUpdated = (updated: EscalationAlert) => {
+    setAlerts((current) => [
+      ...current.filter((alert) => alert.audit_reference !== updated.audit_reference),
+      updated,
+    ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)));
+  };
+
+  const activeEncounter = selectedEncounter && {
+    ...selectedEncounter,
+    escalation_records: (selectedEncounter.escalation_records ?? []).map(
+      (alert) => alerts.find((current) => current.audit_reference === alert.audit_reference) ?? alert,
+    ),
   };
 
   const pendingReviewsCount = encounters.filter(
@@ -74,7 +94,7 @@ export const App: React.FC = () => {
         activeRoute={activeRoute}
         onNavigate={setActiveRoute}
         health={health}
-        activeAlertsCount={alerts.length}
+        activeAlertsCount={alerts.filter((alert) => !alert.handoff?.acknowledged_at).length}
         pendingReviewsCount={pendingReviewsCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -99,6 +119,7 @@ export const App: React.FC = () => {
               loading={loading}
               error={syncError}
               onRefresh={() => void syncWorkstationData()}
+              onAlertUpdated={handleAlertUpdated}
               onSelectEncounter={(enc) => void handleSelectEncounter(enc)}
               onStartIntake={() => setActiveRoute('intake')}
             />
@@ -108,7 +129,8 @@ export const App: React.FC = () => {
 
           {activeRoute === 'results' && (
             <TriageResults
-              encounter={selectedEncounter}
+              encounter={activeEncounter}
+              onAlertUpdated={handleAlertUpdated}
               onOpenReport={() => setActiveRoute('report')}
               onGoToIntake={() => setActiveRoute('intake')}
               onUpdated={handleEncounterUpdated}
@@ -117,7 +139,8 @@ export const App: React.FC = () => {
 
           {activeRoute === 'report' && (
             <ClinicalReport
-              encounter={selectedEncounter}
+              encounter={activeEncounter}
+              onAlertUpdated={handleAlertUpdated}
               onUpdated={handleEncounterUpdated}
               onGoToIntake={() => setActiveRoute('intake')}
             />
@@ -129,6 +152,7 @@ export const App: React.FC = () => {
             <SystemActivity
               encounter={selectedEncounter}
               alerts={alerts}
+              onAlertUpdated={handleAlertUpdated}
               onRefresh={() => void syncWorkstationData()}
             />
           )}

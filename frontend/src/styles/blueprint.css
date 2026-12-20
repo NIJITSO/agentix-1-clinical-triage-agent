@@ -634,6 +634,13 @@ body {
   font-size: 13px;
 }
 
+.triage-queue-caption {
+  padding: 8px 12px;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .data-table th {
   text-align: left;
   padding: 9px 12px;

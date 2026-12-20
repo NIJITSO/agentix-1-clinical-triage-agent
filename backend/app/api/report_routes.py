@@ -37,11 +37,17 @@ async def get_clinical_report(
 @router.get("/{encounter_id}/audit")
 async def get_encounter_audit_trail(
     encounter_id: str,
+    session: AsyncSession = Depends(get_db_session),
     identity: ClinicianIdentity | None = Depends(require_clinician),
 ) -> dict:
     """Retrieve audit trail events recorded for a given encounter."""
-    events = audit_sink.get_events(encounter_id)
+    events = {event.audit_id: event for event in audit_sink.get_events(encounter_id)}
+    for event in await EncounterRepository(session).list_audit_events(encounter_id):
+        events[event.audit_id] = event
     return {
         "encounter_id": encounter_id,
-        "events": [e.model_dump(mode="json") for e in events],
+        "events": [
+            event.model_dump(mode="json")
+            for event in sorted(events.values(), key=lambda event: event.timestamp)
+        ],
     }

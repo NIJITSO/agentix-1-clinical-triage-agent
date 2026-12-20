@@ -15,7 +15,11 @@ from pydicom.uid import ExplicitVRLittleEndian, SecondaryCaptureImageStorage, ge
 
 from app.config import settings
 from app.main import app
-from app.services.medical_imaging_service import MedicalImagingModelRunner, select_imaging_pipeline
+from app.services.medical_imaging_service import (
+    MedicalImagingModelRunner,
+    preprocess_medical_image,
+    select_imaging_pipeline,
+)
 from app.services.pacs_service import PACSClient
 from app.tools.medical_image_tool import MedicalImageInput, run_medical_image_analyzer
 
@@ -87,6 +91,40 @@ def test_png_jpeg_aspect_ratio_exif_and_corrupted(tmp_path):
     bad_img.write_bytes(b"not-a-valid-png")
     out_bad = run_medical_image_analyzer(MedicalImageInput(image_path=str(bad_img), image_type="X-ray"))
     assert out_bad.analysis_status == "failed"
+
+
+@pytest.mark.parametrize("preserve_rgb", [False, True])
+def test_16_bit_png_preserves_grayscale_contrast(tmp_path, preserve_rgb):
+    image_path = tmp_path / "high_bit.png"
+    pixels = np.tile(np.array([1000, 2000, 3000, 4000, 5000], dtype=np.uint16), (5, 1))
+    Image.fromarray(pixels).save(image_path)
+
+    result = preprocess_medical_image(
+        image_path, image_type="X-ray", target_size=(5, 5), preserve_rgb=preserve_rgb
+    )
+
+    expected = np.tile(np.array([0, 64, 128, 191, 255]) / 255, (5, 1))
+    np.testing.assert_allclose(result.model_input, expected)
+    if preserve_rgb:
+        np.testing.assert_allclose(result.tensor, np.repeat(expected[..., None], 3, axis=2))
+    else:
+        np.testing.assert_allclose(result.tensor, expected)
+    assert result.preprocessing_summary["grayscale_intensity_window"] == [1000, 5000]
+
+
+@pytest.mark.parametrize("has_signal", [False, True])
+def test_16_bit_png_handles_collapsed_percentile_window(tmp_path, has_signal):
+    image_path = tmp_path / "narrow.png"
+    pixels = np.full((32, 32), 4096, dtype=np.uint16)
+    if has_signal:
+        pixels[15, 15] = 8192
+    Image.fromarray(pixels).save(image_path)
+
+    result = preprocess_medical_image(image_path, image_type="X-ray", target_size=(32, 32))
+
+    assert result.model_input[0, 0] == 0
+    assert result.model_input[15, 15] == int(has_signal)
+    assert bool(result.warnings) is not has_signal
 
 
 def test_dicom_monochrome1_monochrome2_ct_and_mri_pipelines(tmp_path):

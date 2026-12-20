@@ -5,17 +5,19 @@ import { ReportViewer } from '../components/ReportViewer';
 import { RunProgressPanel } from '../components/RunProgressPanel';
 import { EmptyState, ErrorBanner } from '../components/ui/FeedbackStates';
 import { useLiveRun } from '../hooks/useLiveRun';
-import type { HumanValidationPayload, TriageEncounterResult } from '../types';
+import type { EscalationAlert, HumanValidationPayload, TriageEncounterResult } from '../types';
 
 interface ClinicalReportProps {
   encounter: TriageEncounterResult | null;
   onUpdated: (updated: TriageEncounterResult) => void;
+  onAlertUpdated: (alert: EscalationAlert) => void;
   onGoToIntake: () => void;
 }
 
 export const ClinicalReport: React.FC<ClinicalReportProps> = ({
   encounter,
   onUpdated,
+  onAlertUpdated,
   onGoToIntake,
 }) => {
   const live = useLiveRun<TriageEncounterResult>();
@@ -66,6 +68,7 @@ export const ClinicalReport: React.FC<ClinicalReportProps> = ({
         safetyStatus={encounter.safety_status}
         alerts={encounter.escalation_records}
         errors={encounter.errors}
+        onAlertUpdated={onAlertUpdated}
       />
 
       <RunProgressPanel

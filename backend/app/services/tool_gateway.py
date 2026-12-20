@@ -12,6 +12,7 @@ import inspect
 import logging
 import os
 from typing import Any, Callable
+from uuid import uuid4
 
 from app.config import settings
 from app.mcp.client import MCPUnavailable, mcp_client
@@ -54,6 +55,9 @@ class ToolGateway:
         if os.environ.get("AGENTIX_MCP_SERVER") == "1":
             return await self._direct(tool, payload), "in-process server"
         if settings.enable_mcp_tools:
+            if tool == "clinical_escalation":
+                # A lost MCP response can trigger a direct retry after the alert was committed.
+                payload = {"dispatch_id": str(uuid4()), **payload}
             try:
                 result = await mcp_client.call(tool, payload)
                 self.last_transport = "mcp"
