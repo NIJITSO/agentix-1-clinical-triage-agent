@@ -14,15 +14,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.triage_agent import PendingFollowUpError, triage_agent
 from app.config import settings
 from app.database.connection import AlertHandoffORM, AsyncSessionLocal, get_db_session
-from app.database.repositories import AlertHandoffConflict, EncounterRepository
+from app.database.repositories import AlertHandoffConflict, EncounterRepository, TriageCompletionConflict
 from app.models.patient import PatientIntakeRequest
-from app.models.triage import FollowUpAnswer, HumanValidationAction
+from app.models.triage import FINAL_VALIDATION_STATUSES, FollowUpAnswer, HumanValidationAction, TriageCompletion
 from app.safety.audit import AuditEvent, verify_clinical_role
 from app.safety.auth import ClinicianIdentity, require_clinician
 
 router = APIRouter(prefix="/api/triage", tags=["Triage"])
 
 ALLOWED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".dcm", ".dicom"}
+
+
+async def _require_open_triage(encounter_id: str, session: AsyncSession = Depends(get_db_session)) -> None:
+    if await EncounterRepository(session).get_triage_completion(encounter_id) is not None:
+        raise HTTPException(status_code=409, detail="Triage is already complete for this encounter.")
 
 
 def _ndjson_stream(events) -> StreamingResponse:
@@ -47,8 +52,13 @@ async def run_triage_workflow(
     intake: PatientIntakeRequest,
     mode: Optional[Literal["agent", "baseline"]] = None,
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    session: AsyncSession = Depends(get_db_session),
 ) -> dict:
     """Run the agent until a follow-up question or the human-validation checkpoint."""
+    if settings.require_llm_planner and mode == "baseline":
+        raise HTTPException(status_code=409, detail="This deployment requires an LLM planner.")
+    if intake.encounter_id:
+        await _require_open_triage(intake.encounter_id, session)
     return await triage_agent.start_triage(intake, mode=mode)
 
 
@@ -57,8 +67,13 @@ async def run_triage_workflow_stream(
     intake: PatientIntakeRequest,
     mode: Optional[Literal["agent", "baseline"]] = None,
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
     """Same run, but stream one progress line per workflow step while it works."""
+    if settings.require_llm_planner and mode == "baseline":
+        raise HTTPException(status_code=409, detail="This deployment requires an LLM planner.")
+    if intake.encounter_id:
+        await _require_open_triage(intake.encounter_id, session)
     return _ndjson_stream(triage_agent.start_triage_stream(intake, mode=mode))
 
 
@@ -118,6 +133,7 @@ async def answer_follow_up_question(
     encounter_id: str,
     answer: FollowUpAnswer,
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    open_triage: None = Depends(_require_open_triage),
 ) -> dict:
     """Answer the agent's open follow-up question; the workflow then reassesses."""
     try:
@@ -131,6 +147,7 @@ async def answer_follow_up_question_stream(
     encounter_id: str,
     answer: FollowUpAnswer,
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    open_triage: None = Depends(_require_open_triage),
 ) -> StreamingResponse:
     """Answer the open follow-up question and stream the reassessment steps."""
     state = await triage_agent.get_encounter_state(encounter_id)
@@ -164,6 +181,7 @@ async def validate_triage_encounter(
     encounter_id: str,
     decision: HumanValidationAction,
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    open_triage: None = Depends(_require_open_triage),
 ) -> dict:
     """Submit a clinician HITL decision (Approve, Modify, Reject, or Request_additional_information)."""
     decision = _verified_decision(decision, identity)
@@ -182,6 +200,7 @@ async def validate_triage_encounter_stream(
     encounter_id: str,
     decision: HumanValidationAction,
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    open_triage: None = Depends(_require_open_triage),
 ) -> StreamingResponse:
     """Record the clinician decision and stream the final workflow steps."""
     decision = _verified_decision(decision, identity)
@@ -200,7 +219,7 @@ async def validate_triage_encounter_stream(
             detail=f"Encounter '{encounter_id}' not found in active agent checkpoints.",
         )
     try:
-        triage_agent._reject_open_follow_up(encounter_id, state)
+        triage_agent.check_review_decision(encounter_id, state, decision)
     except PendingFollowUpError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _ndjson_stream(
@@ -208,12 +227,44 @@ async def validate_triage_encounter_stream(
     )
 
 
+@router.post("/encounters/{encounter_id}/retry-planner/stream")
+async def retry_triage_planner(
+    encounter_id: str,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    open_triage: None = Depends(_require_open_triage),
+) -> StreamingResponse:
+    state = await triage_agent.get_encounter_state(encounter_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Encounter has no active checkpoint.")
+    if state["status"] != "planner_paused":
+        raise HTTPException(status_code=409, detail="The encounter is not waiting for an LLM decision.")
+    return _ndjson_stream(triage_agent.retry_planner_stream(encounter_id))
+
+
+@router.post("/encounters/{encounter_id}/complete")
+async def complete_triage_encounter(
+    encounter_id: str,
+    identity: Optional[ClinicianIdentity] = Depends(require_clinician),
+    session: AsyncSession = Depends(get_db_session),
+) -> TriageCompletion:
+    """Record completion and remove a reviewed encounter from the active queue."""
+    if identity is None:
+        raise HTTPException(status_code=401, detail="A clinician token is required to complete triage.")
+    try:
+        completion = await EncounterRepository(session).complete_triage(encounter_id, identity.actor_id, identity.role)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Encounter not found.") from exc
+    except TriageCompletionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return TriageCompletion.model_validate(completion)
+
+
 @router.get("/encounters")
 async def list_triage_encounters(
     session: AsyncSession = Depends(get_db_session),
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
-    """List encounters by safety status and then by arrival for the dashboard."""
+    """List active encounters by safety status and then by arrival for the dashboard."""
     repo = EncounterRepository(session)
     records = await repo.list_encounters(limit=50)
     return {
@@ -241,13 +292,16 @@ async def get_triage_encounter(
     identity: Optional[ClinicianIdentity] = Depends(require_clinician),
 ) -> dict:
     """Retrieve live or persisted state for a specific encounter."""
+    repo = EncounterRepository(session)
+    completion = await repo.get_triage_completion(encounter_id)
+    completion_data = TriageCompletion.model_validate(completion).model_dump(mode="json") if completion else None
     live = await triage_agent.get_encounter_state(encounter_id)
     if live is not None:
         snapshot = await _alert_snapshot(identity, encounter_id)
         live["escalation_records"] = snapshot["alerts"]
+        live["triage_completion"] = completion_data
         return live
 
-    repo = EncounterRepository(session)
     rec = await repo.get_encounter(encounter_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Encounter '{encounter_id}' not found.")
@@ -257,7 +311,7 @@ async def get_triage_encounter(
         "encounter_id": rec.encounter_id,
         "patient_id": rec.patient_id,
         "agent_mode": "agent",
-        "status": "validated" if rec.validation_status in ("approved", "modified", "rejected") else "awaiting_human_validation",
+        "status": "validated" if rec.validation_status in FINAL_VALIDATION_STATUSES else "awaiting_human_validation",
         "safety_status": rec.safety_status,
         "validation_status": rec.validation_status,
         "escalation_triggered": rec.safety_status == "urgent_human_assessment_required",
@@ -272,6 +326,7 @@ async def get_triage_encounter(
         "verification": None,
         "errors": [],
         "human_decision": json.loads(rec.human_decision_json) if rec.human_decision_json else None,
+        "triage_completion": completion_data,
     }
 
 

@@ -8,12 +8,14 @@ interface ReportViewerProps {
   report: ClinicalTriageReport;
   onValidate?: (payload: HumanValidationPayload) => Promise<void>;
   validating?: boolean;
+  verificationBlocked?: boolean;
 }
 
 export const ReportViewer: React.FC<ReportViewerProps> = ({
   report,
   onValidate,
   validating = false,
+  verificationBlocked = false,
 }) => {
   const [accessToken, setAccessToken] = useState(() => getClinicianToken());
   const [modifiedPriority, setModifiedPriority] = useState('');
@@ -243,6 +245,9 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
       {onValidate && report.validation_status === 'pending_human_review' && (
         <div className="report-doc-section" style={{ background: 'var(--bg-secondary)' }}>
           <h3 className="section-heading">7. Clinician Validation & Sign-Off (Mandatory HITL Gate)</h3>
+          {verificationBlocked && (
+            <p role="alert">Report verification failed. Request more information or reject the assessment.</p>
+          )}
 
           {formError && (
             <div className="alert-banner" style={{ marginBottom: 12 }}>
@@ -339,7 +344,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
               <button
                 type="button"
                 className="btn btn-success"
-                disabled={validating}
+                disabled={validating || verificationBlocked}
                 onClick={() => submitDecision('Approve')}
               >
                 <CheckCircle2 size={14} /> Approve Assessment
@@ -347,7 +352,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
               <button
                 type="button"
                 className="btn btn-warning"
-                disabled={validating}
+                disabled={validating || verificationBlocked}
                 onClick={() => submitDecision('Modify')}
               >
                 <Pencil size={14} /> Modify Priority

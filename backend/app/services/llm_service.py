@@ -14,6 +14,19 @@ logger = logging.getLogger("agentix.llm")
 
 DEFAULT_QUERY = "General emergency triage assessment protocol"
 
+DECISION_PURPOSES = {
+    "medical_nlp_extractor": "Structure the documented narrative into symptoms and negations.",
+    "medical_knowledge_retrieval": "Retrieve protocols for the documented findings.",
+    "clinical_risk_assessment": "Calculate risk scores from validated measurements and documented findings.",
+    "medical_image_analyzer": "Analyze the attached image for candidate findings.",
+    "repeat_search": "Refine the protocol search with a new query.",
+    "generate_report": "Prepare the report from the collected evidence for clinician review.",
+}
+
+
+class PlannerUnavailable(RuntimeError):
+    """The configured language model did not provide an executable decision."""
+
 
 class LLMReasoningService:
     """Bounded reasoning component for the single orchestrator agent.
@@ -59,6 +72,13 @@ class LLMReasoningService:
         Falls back to the deterministic rule-based agent when no LLM is configured
         or when the LLM call fails or returns an action outside the allowed set.
         """
+        if settings.require_llm_planner and self.provider in {"ollama", "openai"}:
+            try:
+                return await self._call_constrained_planner(system_prompt, observations, options)
+            except (ValueError, KeyError, TypeError, IndexError, httpx.HTTPError) as exc:
+                logger.warning("%s planner could not choose a valid action (%s)", self.provider, type(exc).__name__)
+                raise PlannerUnavailable("The configured LLM could not select a valid next action.") from exc
+
         if self.provider == "ollama":
             try:
                 return await self._call_ollama_decision(
@@ -91,7 +111,83 @@ class LLMReasoningService:
             except Exception as exc:
                 logger.warning("Local pretrained LLM failed, using rule-based agent: %s", exc)
 
+        if settings.require_llm_planner:
+            raise PlannerUnavailable("The configured LLM could not select a valid next action.")
         return self._rule_based_step(observations=observations, options=options)
+
+    async def _call_constrained_planner(
+        self, system_prompt: str, observations: dict[str, Any], options: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Constrain decoding to concrete tool, question, search, or report choices."""
+        choices: dict[str, dict[str, Any]] = {}
+        for action in options["actions"]:
+            if action == "run_tool":
+                choices.update({f"tool:{tool}": {"action": action, "tool": tool} for tool in options["tools"]})
+            elif action == "ask_question":
+                choices.update({f"question:{q['id']}": {"action": action, "question_id": q["id"]}
+                                for q in options["questions"]})
+            else:
+                choices[action] = {"action": action}
+        if not choices:
+            raise ValueError("No action is available")
+
+        # A small model benefits from seeing a suggested priority without having
+        # its options removed. The selected ID still comes from the model.
+        ordered_choices = sorted(choices, key=lambda choice: (
+            0 if choice == "tool:medical_nlp_extractor" else 1 if choice.startswith("question:") else 2
+        ))
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "choice": {"type": "string", "enum": ordered_choices},
+                "query": {"type": ["string", "null"]},
+            },
+            "required": ["choice", "query"],
+            "additionalProperties": False,
+        }
+        messages = [
+            {"role": "system", "content": system_prompt.split("Answer with JSON only:", 1)[0]
+             + "\nReturn JSON with choice and query. Copy one choice exactly. "
+               "If unprocessed narrative needs extraction, prefer the NLP tool. Otherwise, when a question "
+               "is offered for a measurement that can change triage, prefer that question before elective analysis. "
+               "Use vital_analysis_status and the listed missing measurements. A completed analysis with an empty list "
+               "found no missing vitals. An unavailable analysis does not establish completeness. "
+               "Use a query only for repeat_search, otherwise null."},
+            {"role": "user", "content": json.dumps({
+                "choices": ordered_choices,
+                "questions": options["questions"],
+                "previous_query": options.get("default_query"),
+                "observations": observations,
+            }, default=str)},
+        ]
+        payload = {"model": settings.llm_model, "messages": messages, "stream": False}
+        headers = {}
+        if self.provider == "ollama":
+            url = f"{settings.ollama_base_url.rstrip('/').removesuffix('/v1')}/api/chat"
+            payload.update(format=schema, think=False, options={"temperature": 0, "num_ctx": 4096, "num_predict": 192})
+        else:
+            api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY")
+            if not api_key:
+                raise ValueError("OpenAI planner requires a server-side API key")
+            headers = {"Authorization": f"Bearer {api_key}"}
+            url = f"{(settings.openai_base_url or 'https://api.openai.com/v1').rstrip('/')}/chat/completions"
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "triage_step", "strict": True, "schema": schema},
+            }
+        async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
+            response = await client.post(url, headers=headers, json=payload)
+            response.raise_for_status()
+        data = response.json()
+        content = data["message"]["content"] if self.provider == "ollama" else data["choices"][0]["message"]["content"]
+        raw = json.loads(content)
+        selected = choices[raw["choice"]]
+        if selected["action"] == "repeat_search" and not (raw.get("query") or "").strip():
+            raise ValueError("A refined search needs a query")
+        step = self._normalize_step({**selected, "query": raw.get("query")},
+                                    options=options, mode=self.provider)
+        return {**step, "model": settings.llm_model}
 
     def _normalize_step(
         self,
@@ -109,12 +205,14 @@ class LLMReasoningService:
         if action == "ask_question" and question is None:
             # Small models often answer with an index or leave the id empty. Take
             # the highest-priority offered question instead of dropping the step.
-            if not questions:
+            if not questions or settings.require_llm_planner:
                 raise ValueError("LLM chose ask_question but no question is available")
             question = questions[0]
 
         tool = raw.get("tool")
         if action == "run_tool":
+            if settings.require_llm_planner and tool not in (options.get("tools") or []):
+                raise ValueError("The LLM chose an unavailable tool")
             tool = tool if tool in (options.get("tools") or []) else (options.get("tools") or [None])[0]
         else:
             tool = None
@@ -130,7 +228,9 @@ class LLMReasoningService:
             "tool": tool,
             "query": (str(raw.get("query")).strip() or options.get("default_query")) if action == "repeat_search" else None,
             "question": question,
-            "rationale": str(raw.get("rationale") or "Selected from the observed clinical findings."),
+            "rationale": question["reason"] if action == "ask_question" and question else DECISION_PURPOSES.get(
+                tool or action, "Execute the selected action."
+            ),
             "mode": mode,
         }
 
@@ -241,6 +341,7 @@ class LLMReasoningService:
         symptoms = verified_context.get("symptoms") or []
         observations = verified_context.get("clinical_observations") or []
         missing = verified_context.get("missing_information") or []
+        protocols = verified_context.get("supporting_protocols") or []
         safety_status = verified_context.get("safety_status", "routine")
 
         parts: list[str] = []
@@ -254,9 +355,9 @@ class LLMReasoningService:
             parts.append("Limited clinical inputs were provided for this encounter.")
 
         if missing:
-            parts.append(
-                f"Unavailable measurements ({', '.join(missing)}) were not assumed normal and require clinician follow-up."
-            )
+            parts.append(f"Documented gaps: {', '.join(missing)}.")
+        if protocols:
+            parts.append("Retrieved protocol references are listed in the report.")
         parts.append("All findings are advisory and pending qualified healthcare professional validation.")
         return " ".join(parts)
 

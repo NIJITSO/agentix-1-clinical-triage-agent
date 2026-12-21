@@ -7,9 +7,10 @@ from typing import Any, Literal, Optional
 from sqlalchemy import case, desc, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
-from app.database.connection import AlertHandoffORM, AuditLogORM, EncounterRecordORM
-from app.models.triage import SafetyStatus
+from app.database.connection import AlertHandoffORM, AuditLogORM, EncounterRecordORM, TriageCompletionORM
+from app.models.triage import FINAL_VALIDATION_STATUSES, SafetyStatus
 from app.safety.audit import AuditEvent
 
 
@@ -18,6 +19,10 @@ ESCALATION_EVENT_TYPE = "CLINICAL_ESCALATION_DISPATCHED"
 
 class AlertHandoffConflict(RuntimeError):
     """The requested action is unavailable for this clinician."""
+
+
+class TriageCompletionConflict(RuntimeError):
+    """The encounter requires clinical review before it can leave the queue."""
 
 
 class EncounterRepository:
@@ -31,7 +36,7 @@ class EncounterRepository:
         *,
         encounter_id: str,
         patient_id: str,
-        intake_data: dict[str, Any],
+        intake_data: dict[str, Any] | None = None,
         report_data: Optional[dict[str, Any]] = None,
         tool_trace: Optional[list[dict[str, Any]]] = None,
         safety_status: str = "routine",
@@ -44,7 +49,7 @@ class EncounterRepository:
             record = EncounterRecordORM(
                 encounter_id=encounter_id,
                 patient_id=patient_id,
-                intake_json=json.dumps(intake_data, default=str),
+                intake_json=json.dumps(intake_data or {}, default=str),
                 report_json=json.dumps(report_data, default=str) if report_data else None,
                 tool_trace_json=json.dumps(tool_trace or [], default=str),
                 safety_status=safety_status,
@@ -55,7 +60,8 @@ class EncounterRepository:
             )
             self.session.add(record)
         else:
-            existing.intake_json = json.dumps(intake_data, default=str)
+            if intake_data is not None:
+                existing.intake_json = json.dumps(intake_data, default=str)
             if report_data is not None:
                 existing.report_json = json.dumps(report_data, default=str)
             if tool_trace is not None:
@@ -88,6 +94,7 @@ class EncounterRepository:
         )
         result = await self.session.execute(
             select(EncounterRecordORM)
+            .where(~EncounterRecordORM.triage_completion.has())
             .order_by(urgency, EncounterRecordORM.created_at, EncounterRecordORM.encounter_id)
             .limit(limit)
         )
@@ -96,10 +103,49 @@ class EncounterRepository:
     async def get_patient_history(self, patient_id: str) -> list[EncounterRecordORM]:
         result = await self.session.execute(
             select(EncounterRecordORM)
+            .options(joinedload(EncounterRecordORM.triage_completion))
             .where(EncounterRecordORM.patient_id == patient_id)
             .order_by(desc(EncounterRecordORM.created_at))
         )
         return list(result.scalars().all())
+
+    async def get_triage_completion(self, encounter_id: str) -> TriageCompletionORM | None:
+        return await self.session.get(TriageCompletionORM, encounter_id)
+
+    async def complete_triage(self, encounter_id: str, actor_id: str, actor_role: str) -> TriageCompletionORM:
+        completion = await self.get_triage_completion(encounter_id)
+        if completion is not None:
+            return completion
+
+        encounter = await self.get_encounter(encounter_id)
+        if encounter is None:
+            raise KeyError(encounter_id)
+        if encounter.validation_status not in FINAL_VALIDATION_STATUSES or not encounter.report_json:
+            raise TriageCompletionConflict("Record a clinician review decision before completing triage.")
+
+        completed_at = datetime.now(timezone.utc)
+        completion = TriageCompletionORM(encounter_id=encounter_id, completed_by=actor_id, completed_at=completed_at)
+        self.session.add(completion)
+        try:
+            await self.session.flush()
+        except IntegrityError:
+            # The primary key arbitrates concurrent completion requests.
+            await self.session.rollback()
+            existing = await self.get_triage_completion(encounter_id)
+            if existing is None:
+                raise
+            return existing
+
+        await self.write_audit_log(AuditEvent(
+            encounter_id=encounter_id,
+            patient_id=encounter.patient_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_type="TRIAGE_COMPLETED",
+            timestamp=completed_at,
+            details={"validation_status": encounter.validation_status},
+        ))
+        return completion
 
     async def write_audit_log(self, event: AuditEvent) -> None:
         entry = AuditLogORM(

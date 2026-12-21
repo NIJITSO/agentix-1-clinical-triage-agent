@@ -7,7 +7,30 @@ import pytest
 
 from app.config import settings
 from app.services.clinical_bert_service import BioClinicalBERTService
+from app.services.llm_service import llm_service
 from app.tools.medical_nlp_tool import MedicalNLPInput, run_medical_nlp_extractor
+
+
+@pytest.mark.asyncio
+async def test_model_cannot_turn_resolved_headache_or_chest_discomfort_into_new_symptoms(monkeypatch):
+    async def misleading_extraction(**kwargs):
+        return {"symptoms": ["Headache", "Chest pain"]}
+
+    monkeypatch.setattr(llm_service, "extract_clinical_entities", misleading_extraction)
+    resolved = await run_medical_nlp_extractor(MedicalNLPInput(
+        patient_description="Patient had severe headaches last month, but they disappeared two weeks ago. "
+                            "Today she reports mild abdominal discomfort.",
+        medical_history="Previous migraine episodes.",
+    ))
+    discomfort = await run_medical_nlp_extractor(MedicalNLPInput(
+        patient_description="The patient reports chest discomfort and fatigue."
+    ))
+    assert "Headache" in resolved.resolved_symptoms
+    assert "Headache" not in resolved.symptoms
+    assert "Chest discomfort" in discomfort.symptoms
+    assert "Chest pain" not in discomfort.symptoms
+    assert "Headache" not in discomfort.symptoms
+    assert next(entity for entity in discomfort.normalized_entities if entity.surface_text == "chest discomfort").canonical_term == "Chest pain"
 
 
 @pytest.mark.asyncio

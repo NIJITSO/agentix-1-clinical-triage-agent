@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from app.services.clinical_terminology_service import extract_normalized_entities
+from app.services.llm_service import llm_service
 
 NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 
@@ -131,7 +132,7 @@ def _evidence(state: dict[str, Any]) -> dict[str, list[str]]:
     }
 
 
-def _pending_review_sources(state: dict[str, Any]) -> tuple[set[str], list[str]]:
+def pending_review_sources(state: dict[str, Any]) -> tuple[set[str], list[str]]:
     """Document IDs and passage text that come from unreviewed ingestions."""
     rag = state.get("retrieved_protocols") or {}
     pending_ids: set[str] = set()
@@ -164,10 +165,10 @@ def _cites_pending_review(claim: str, pending_ids: set[str], pending_passages: l
     return any(_norm(passage) in claim_norm for passage in pending_passages if _norm(passage))
 
 
-def verify_report(*, report: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+def verify_report(*, report: dict[str, Any], state: dict[str, Any], require_structured_explanation: bool = False) -> dict[str, Any]:
     """Check each report statement against input, tool output or protocol evidence."""
     evidence = _evidence(state)
-    pending_ids, pending_passages = _pending_review_sources(state)
+    pending_ids, pending_passages = pending_review_sources(state)
     unsupported: list[str] = []
     unreviewed: list[str] = []
     checked = 0
@@ -184,7 +185,13 @@ def verify_report(*, report: dict[str, Any], state: dict[str, Any]) -> dict[str,
     for field, evidence_key in field_map.items():
         for claim in report.get(field) or []:
             checked += 1
-            if not _is_supported(str(claim), evidence[evidence_key]):
+            supported = _is_supported(str(claim), evidence[evidence_key])
+            if require_structured_explanation and field == "symptoms":
+                active_symptoms = _flatten(state.get("reported_symptoms")) + _flatten(
+                    (state.get("extracted_nlp") or {}).get("symptoms")
+                )
+                supported = any(_norm(claim) == _norm(symptom) for symptom in active_symptoms)
+            if not supported:
                 unsupported.append(f"{field}: {claim}")
             elif _cites_pending_review(str(claim), pending_ids, pending_passages):
                 # Grounded in the passage, but not a reviewed protocol: flag it
@@ -206,7 +213,12 @@ def verify_report(*, report: dict[str, Any], state: dict[str, Any]) -> dict[str,
     allowed_terms = {_norm(term) for term in allowed_text.split()}
 
     explanation = str(report.get("explanation") or "")
-    if explanation:
+    if require_structured_explanation:
+        expected = llm_service.deterministic_explanation(report)
+        checked += 1
+        if explanation != expected:
+            unsupported.append("explanation: does not match the summary of verified report fields")
+    elif explanation:
         entities, _ = extract_normalized_entities(explanation)
         for entity in entities:
             checked += 1

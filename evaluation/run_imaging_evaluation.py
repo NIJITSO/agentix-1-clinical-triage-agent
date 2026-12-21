@@ -34,6 +34,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 
 os.environ["AGENTIX_LLM_PROVIDER"] = "deterministic"
+os.environ["AGENTIX_REQUIRE_LLM_PLANNER"] = "false"
 
 from app.agents.triage_agent import EmergencyTriageAgent  # noqa: E402
 from app.config import settings  # noqa: E402

@@ -39,6 +39,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 if __name__ == "__main__":
     # The evaluation measures the local pretrained model, never the rule planner.
     os.environ["AGENTIX_LLM_PROVIDER"] = "hf"
+    os.environ["AGENTIX_REQUIRE_LLM_PLANNER"] = "false"
     os.environ.setdefault("AGENTIX_ENABLE_LOCAL_MODELS", "true")
     os.environ.setdefault("AGENTIX_ENABLE_MCP_TOOLS", "true")
 

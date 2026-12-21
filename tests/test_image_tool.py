@@ -173,7 +173,9 @@ def test_dicom_monochrome1_monochrome2_ct_and_mri_pipelines(tmp_path):
 
 def test_densenet_model_status_and_mocked_inference(monkeypatch, tmp_path):
     img_path = tmp_path / "cxr.png"
-    Image.fromarray(np.full((224, 224), 100, dtype=np.uint8), mode="L").save(img_path)
+    img_array = np.zeros((224, 224), dtype=np.uint8)
+    img_array[40:160, 65:165] = 180
+    Image.fromarray(img_array).save(img_path)
 
     # 1. Disabled
     monkeypatch.setattr(settings, "enable_imaging_models", False)
@@ -239,6 +241,12 @@ def test_densenet_model_status_and_mocked_inference(monkeypatch, tmp_path):
     from app.tools import medical_image_tool
 
     monkeypatch.setattr(medical_image_tool, "imaging_model_runner", MedicalImagingModelRunner())
+    gradient = tmp_path / "gradient.png"
+    Image.fromarray(np.arange(65536, dtype=np.uint16).reshape(256, 256)).save(gradient)
+    rejected = run_medical_image_analyzer(MedicalImageInput(image_path=str(gradient), image_type="X-ray"))
+    assert rejected.model_status.inference_status == "unavailable"
+    assert "insufficient structural variation" in rejected.model_status.fallback_reason
+    assert not rejected.abnormality_predictions
     out_inf = run_medical_image_analyzer(MedicalImageInput(image_path=str(img_path), image_type="X-ray"))
     assert out_inf.model_status.model_loaded is True
     assert out_inf.model_status.inference_status == "completed"

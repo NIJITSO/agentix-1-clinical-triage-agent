@@ -82,12 +82,7 @@ async def run_report_generator(input_data: ReportGeneratorInput) -> ClinicalTria
         "supporting_protocols": input_data.retrieved_protocols,
         "safety_status": input_data.safety_status.value,
     }
-    # A failed verification retry uses the template, which is built only from tool output
-    explanation = (
-        llm_service.deterministic_explanation(verified_context)
-        if input_data.force_deterministic_explanation
-        else await llm_service.synthesize_explanation(verified_context=verified_context)
-    )
+    explanation = llm_service.deterministic_explanation(verified_context)
 
     proposed_priority = (
         input_data.risk_assessment.get("proposed_acuity_band")

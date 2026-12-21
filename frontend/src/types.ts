@@ -15,6 +15,7 @@ export interface HealthStatus {
   app_name: string;
   version: string;
   llm_mode: string;
+  demo_enabled?: boolean;
   mcp_enabled?: boolean;
   indexed_protocol_chunks: number;
   disclaimer: string;
@@ -133,6 +134,7 @@ export interface AnsweredQuestion {
 }
 
 export interface AgentObservation {
+  vital_analysis_status?: 'completed' | 'partial' | 'failed' | null;
   symptoms?: string[];
   available_measurements?: Record<string, number>;
   missing_measurements?: string[];
@@ -149,6 +151,8 @@ export interface AgentDecision {
   step: number;
   stage: string;
   mode: string;
+  model?: string | null;
+  planner_duration_ms?: number;
   observed: AgentObservation;
   considered: string[];
   chose: string;
@@ -211,11 +215,25 @@ export interface EscalationAlert {
   };
 }
 
+export interface TriageCompletion {
+  encounter_id: string;
+  completed_by: string;
+  completed_at: string;
+}
+
+export interface PatientHistory {
+  patient_id: string;
+  encounters: Array<Pick<TriageEncounterResult, 'encounter_id' | 'safety_status' | 'validation_status' | 'triage_completion'> & {
+    created_at: string;
+  }>;
+}
+
 export interface TriageEncounterResult {
   encounter_id: string;
   patient_id: string;
   agent_mode?: 'agent' | 'baseline';
-  status?: 'awaiting_follow_up' | 'awaiting_human_validation' | 'validated';
+  status?: 'awaiting_follow_up' | 'awaiting_human_validation' | 'validated' | 'planner_paused';
+  planner_error?: string | null;
   safety_status: SafetyStatus;
   validation_status: ValidationStatus;
   escalation_triggered: boolean;
@@ -232,6 +250,7 @@ export interface TriageEncounterResult {
   human_decision?: Record<string, unknown> | null;
   intake?: Record<string, unknown>;
   updated_at?: string;
+  triage_completion?: TriageCompletion | null;
 }
 
 export interface ProgressEvent {

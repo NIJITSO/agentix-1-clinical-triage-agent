@@ -13,6 +13,10 @@
 
 ---
 
+## Run as a standalone workstation
+
+Use the [standalone guide](docs/STANDALONE.md) to install the built UI and API together, choose a local or hosted planner, and back up or recover the workstation. The standalone profile starts with an empty queue and disables synthetic scenario loading.
+
 ## What the agent does
 
 The agent is not a fixed pipeline. After each step it reads the clinical picture: symptoms,
@@ -103,9 +107,9 @@ flowchart TD
 
 ## Agent vs the fixed pipeline
 
-The fixed pipeline is kept as `AGENTIX_AGENT_MODE=baseline` and as the fallback when no LLM is
-configured. Both modes run the same deterministic safety layer, so the difference is only in
-observations, tool choice and questions.
+The offline benchmark compares the adaptive rule planner with `AGENTIX_AGENT_MODE=baseline`.
+Both use the same deterministic safety layer. The portfolio and hosted profiles require an LLM
+and reject baseline requests.
 
 Reproduce with:
 
@@ -188,8 +192,9 @@ evaluation/
 | `POST /api/triage/encounters/{id}/answer/stream` | Same reassessment, streamed as progress events. Needs token |
 | `POST /api/triage/encounters/{id}/validate` | `Approve`, `Modify`, `Reject`, `Request_additional_information`. Needs `Authorization: Bearer <clinician token>` |
 | `POST /api/triage/encounters/{id}/validate/stream` | Same decision, streamed as progress events. Same token required |
-| `GET /api/triage/encounters` | Up to 50 encounters ordered by safety status, then earliest arrival. Needs token |
+| `GET /api/triage/encounters` | Up to 50 active encounters ordered by safety status, then earliest arrival. Needs token |
 | `GET /api/triage/encounters/{id}` | Live or persisted encounter. Needs token |
+| `POST /api/triage/encounters/{id}/complete` | Complete a reviewed encounter and remove it from the active queue. Needs a clinician token |
 | `GET /api/triage/alerts` | Escalation alerts. Needs token |
 | `POST /api/triage/alerts/{audit_reference}/claim` | Claim an unassigned alert as the signed-in clinician. Needs token |
 | `POST /api/triage/alerts/{audit_reference}/acknowledge` | Record acknowledgment by the clinician who claimed the alert. Needs token |
@@ -206,14 +211,17 @@ evaluation/
 
 ## Run the portfolio demo
 
-Use Python 3.12 or newer and Node.js 22. The demo runs with synthetic patients, the deterministic planner, and MCP tools. It needs no model weights or API keys. For optional neural models, see [Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
+Use Python 3.12 or newer, Node.js 22, and [Ollama](https://ollama.com/download). The demo uses synthetic patients, a local Qwen planner, and MCP tools. Download the model once. The app then runs without an API key. See [Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
 
 From the repository root, start the API in a PowerShell terminal.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-$env:AGENTIX_LLM_PROVIDER = 'deterministic'
+ollama pull qwen3:1.7b
+$env:AGENTIX_LLM_PROVIDER = 'ollama'
+$env:AGENTIX_LLM_MODEL = 'qwen3:1.7b'
+$env:AGENTIX_REQUIRE_LLM_PLANNER = 'true'
 $env:AGENTIX_ENABLE_LOCAL_MODELS = 'false'
 $env:AGENTIX_ENABLE_IMAGING_MODELS = 'false'
 $env:AGENTIX_ENABLE_MCP_TOOLS = 'true'
@@ -271,27 +279,17 @@ embedding model is unavailable, BM25 + concept vectors still index and retrieve 
 document. Scanned PDF pages with no text layer are skipped with an explicit `not extracted`
 note; no OCR model is loaded.
 
-### Free local model (no API key)
+### How the LLM planner runs
 
-The default brain is a local model served by the MCP server: `Qwen/Qwen2.5-0.5B-Instruct`,
-run with Hugging Face Transformers on the GPU when CUDA is available. No API key is needed,
-and no patient text leaves the machine. The first start downloads about 3 GB of weights.
+The agent submits the case observations and currently available choices to Ollama. The model
+returns a concrete tool, follow-up question, search refinement, or report decision. The app
+validates the choice and shows the provider, model, checked observations, and the purpose of the selected action in **Agent Decision Trace**.
+An unavailable model or invalid choice pauses the encounter. Use **Retry LLM planner** once the
+model is available. Safety checks and clinician review still run independently.
 
-Model settings in `.env`:
-
-```
-AGENTIX_LLM_PROVIDER=hf
-AGENTIX_HF_LLM_MODEL=Qwen/Qwen2.5-0.5B-Instruct
-AGENTIX_MODEL_DEVICE=auto
-```
-
-The decision trace shows `hf_local:mcp` on each step. A step the guard rejects is retried
-once, then the rule-based planner takes over and the trace says so. A workflow guard
-blocks the report until the clinical narrative is structured, so a model cannot skip the
-red-flag rules.
-
-Ollama is an optional alternative, for a larger model on a bigger machine. See
-[Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
+For a hosted deployment, set `AGENTIX_LLM_PROVIDER=openai`, `AGENTIX_LLM_MODEL=gpt-4.1-mini-2025-04-14`,
+and inject `AGENTIX_OPENAI_API_KEY` into the backend. Keep `AGENTIX_REQUIRE_LLM_PLANNER=true`.
+See [local and hosted setup](docs/LOCAL_LLM_SETUP.md).
 
 ### Demo path (the best one)
 
@@ -307,13 +305,13 @@ Ollama is an optional alternative, for a larger model on a bigger machine. See
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-87 tests pass. 1 real-model test skips unless the downloaded weights and the local model stack are enabled.
+The automated suite uses test doubles and deterministic fixtures. One optional real-model test requires additional weights.
 GitHub Actions (`.github/workflows/ci.yml`) runs the tests and the frontend build on each push and pull request.
 
 ### Local LLM decision evaluation
 
-The agent-vs-baseline comparison uses the deterministic planner for both arms. To measure
-the local Qwen model itself, run:
+The agent-vs-baseline comparison uses the deterministic planner for both arms. The historical
+Hugging Face Qwen2.5-0.5B benchmark is reproducible with:
 
 ```powershell
 .\.venv\Scripts\python.exe evaluation\run_llm_decision_eval.py
@@ -325,11 +323,8 @@ the model. Results go to `evaluation/results/llm_decision_eval.json` (`2026-12-1
 answered by the model; 10 of 11 model-answered decisions correct; 10 of 12 exact overall;
 tool selection 2/4; question choice 5/5).
 
-The useful finding is what happens on a miss. The model is not reliable alone. Both misses
-were caught by deterministic layers: the NLP-first workflow guard and the option guard that
-falls back to the rule planner. A wrong model pick degrades to the fallback planner, not to
-a bad clinical action. Tool selection (2/4) is the weak point to keep measuring as more
-scripted cases are added; do not average it into one headline number.
+The strict portfolio planner uses a different model and response format. Its model selection and
+verification results are described in [Local LLM Setup](docs/LOCAL_LLM_SETUP.md).
 
 ---
 
@@ -353,8 +348,8 @@ scripted cases are added; do not average it into one headline number.
   not complete recall. The list is finite; test it on new ED note phrasings (for example a
   synthetic or public dataset) and add missed phrases. This is the component that must never
   depend on LLM judgment.
-- Paused checkpoints and some API audit events live in process memory. Escalations
-  and patient-record audit events are stored in the encounter database.
+- Paused checkpoints and clinician review events are stored in the encounter database.
+  Some other API audit events still live in process memory.
 - Ingested documents start as `pending_review` and need clinician approval. There is no
   rejection or delete flow yet, and OCR is not enabled for scanned PDF pages.
 - The evaluation uses 8 synthetic patients (9 runs) and 113 verified report claims. It shows
@@ -374,7 +369,7 @@ Model Context Protocol. The API is the MCP client. The models:
 | TOOL_01 | `d4data/biomedical-ner-all` clinical NER |
 | TOOL_03 | `densenet121-res224-all` chest X-ray |
 | TOOL_04 | `pritamdeka/S-PubMedBert-MS-MARCO` biomedical embeddings |
-| TOOL_07 + orchestrator | `Qwen/Qwen2.5-0.5B-Instruct` local LLM |
+| TOOL_07 + orchestrator | Local Qwen through Ollama or a hosted OpenAI model |
 | TOOL_02, TOOL_05, TOOL_06, TOOL_08 | deterministic clinical engines (guideline rules, no weights) |
 
 The safety layer stays deterministic and always runs before the agent chooses.

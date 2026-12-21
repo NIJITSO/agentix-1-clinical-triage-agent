@@ -1,82 +1,45 @@
-# Local LLM setup (free, offline)
+# Local and hosted LLM planner
 
-**Default path:** the app already runs a free local model with no setup. The MCP server
-serves `Qwen/Qwen2.5-0.5B-Instruct` on CUDA and the decision trace shows `hf_local:mcp`.
-This is the configuration used in the acceptance report.
+Agentix_1 uses Qwen3 1.7B through Ollama for the portfolio demo. Each planning call receives the current observations and concrete choices. Ollama uses a JSON schema that enumerates those choices, and the backend checks the selected tool, question, or action before it runs. The trace shows the provider, model, choice, and action purpose alongside verified observations. Vital-sign completeness comes from the safety analyzer.
 
-**Optional path:** this page explains how to run a larger local model through Ollama,
-for a machine with more video memory. No API key is needed in either case, and no
-patient text leaves the machine.
+## Local portfolio
 
-## Why a small model is enough
-
-The model only picks the next step from the options the code gives it.
-The safety rules, red flags, risk score and clinician approval stay in Python.
-A model cannot skip a safety check.
-
-## Install
+Install [Ollama](https://ollama.com/download) and start the Ollama app. If you use the terminal server, run `ollama serve` in a separate terminal. Download the model once.
 
 ```powershell
-winget install Ollama.Ollama
-ollama serve
-ollama pull qwen2.5:7b-instruct
+ollama pull qwen3:1.7b
 ```
 
-Then set these lines in `.env` at the project root:
+Use these settings in the backend environment or local `.env`.
 
-```
+```dotenv
 AGENTIX_LLM_PROVIDER=ollama
-AGENTIX_LLM_MODEL=qwen2.5:7b-instruct
+AGENTIX_LLM_MODEL=qwen3:1.7b
+AGENTIX_REQUIRE_LLM_PLANNER=true
 AGENTIX_OLLAMA_BASE_URL=http://localhost:11434/v1
+AGENTIX_ENABLE_LOCAL_MODELS=false
+AGENTIX_ENABLE_MCP_TOOLS=true
 ```
 
-Start the backend as usual. The decision trace shows `mode=ollama` on each step.
+`AGENTIX_ENABLE_LOCAL_MODELS` controls the separate Transformers models. Ollama runs Qwen independently, and MCP still runs the clinical tools. The planner calls the loopback Ollama endpoint, so the local profile uses neither a remote planner nor an API key.
 
-## Model choice by hardware
+## Why this model
 
-| Hardware | Model | Why |
-| --- | --- | --- |
-| 4 GB GPU, 16 GB RAM or more | `qwen2.5:7b-instruct` (Q4, 4.7 GB) | Best quality that still fits. Part of it runs on the CPU, so it is slower. |
-| 4 GB GPU, low RAM | `qwen2.5:3b-instruct` (Q4, 1.9 GB) | Fits fully on the GPU. Faster. Weaker on long text. |
-| 6–8 GB GPU | `qwen2.5:7b-instruct` | Fits fully on the GPU. |
-| No GPU | `qwen2.5:3b-instruct` | Usable speed on a modern CPU. |
+On the workstation's GTX 1650 SUPER with 4 GB VRAM, both installed Qwen3 models processed the same 12 scripted decision points with the initial strict Ollama prompt. The 1.7B model matched **11 of 12** expected choices. The 4B model matched **10 of 12**. After the first request, observed latency was roughly **1.7–2.5 seconds** per decision for 1.7B and **3.9–6.2 seconds** for 4B. Ollama showed 1.7B entirely on the GPU and 4B split between CPU and GPU. The first request can take substantially longer while weights load. With the final prompt, a live synthetic case showed six recorded 1.7B decisions through report generation and subsequent clinician approval. Clinical validation remains open.
 
-Do not use `qwen3:4b` here. It is a thinking model. With Ollama, it writes long
-hidden reasoning and does not answer the JSON order. The agent then falls back to
-the rule-based planner. Use `think: false` models, like Qwen2.5-Instruct.
+## Hosted API profile
 
-## What the code does for local models
+Set the backend environment as follows. Inject the key from your deployment secret store.
 
-- It calls the native Ollama endpoint `POST /api/chat`.
-- It sets `think: false`. This stops hidden reasoning.
-- It sets `format: json` and `temperature: 0`.
-- It asks once more if the reply has no allowed action.
-- It falls back to the rule-based planner if the reply is still invalid.
-- It writes `mode=ollama` in the decision trace for each LLM step.
+```dotenv
+AGENTIX_LLM_PROVIDER=openai
+AGENTIX_LLM_MODEL=gpt-4.1-mini-2025-04-14
+AGENTIX_REQUIRE_LLM_PLANNER=true
+AGENTIX_OPENAI_API_KEY=<server-side secret>
+```
 
-## Limits
+This configuration uses [GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) and the Chat Completions JSON schema response format. Keep hosted testing synthetic until the deployment and data-handling arrangements are authorized for patient data.
 
-- A local 3B or 7B model writes less fluent text than a hosted model.
-- The rule-based fallback is still active, so a slow or broken model does not block triage.
-- The model is advisory. A qualified clinician must validate every report.
+## Failure behavior
 
-## Measured on this PC
-
-Hardware: Intel i5-12400F, 32 GB DDR4-3200, GTX 1650 Super 4 GB.
-Model: `qwen2.5:7b-instruct` Q4, split between the GPU and the CPU.
-
-| Case | Decisions by the model | End-to-end |
-| --- | --- | --- |
-| Chest tightness, 57 years, complete vitals | 3 | 51 s |
-| Fever, no temperature | 2 | 23 s |
-
-Each model decision takes about 10–18 s. The safety checks and tools add a few seconds.
-If you need faster answers, use `qwen2.5:3b-instruct`. It fits fully on the 4 GB GPU.
-
-## Check it works
-
-1. `ollama serve` runs in one terminal.
-2. Start the backend and send a case.
-3. Open the decision trace. At least one step must show `mode=ollama`.
-4. If no step shows `mode=ollama`, the model failed and the rule-based planner answered.
-   Check `ollama list` and the model name in `.env`.
+If the provider is unavailable or returns an invalid choice, the encounter pauses. **Retry LLM planner** resumes the same decision from its checkpoint. Mandatory vital-sign checks and escalation run independently, and clinicians retain report approval and triage completion. The baseline and rule planner remain available to offline evaluations with the LLM requirement explicitly disabled.

@@ -1,6 +1,6 @@
 # Agentix_1 — Full Project Report (Architecture, Results, Tests, Requirements & Recommendations)
 
-> **Scope note (current):** the agent path is TOOL_01 to TOOL_08, plus the mandatory safety layer, follow-up questions and report verification. Every tool is served over one MCP server. The neural models run on CUDA: biomedical NER `d4data/biomedical-ner-all`, embeddings `pritamdeka/S-PubMedBert-MS-MARCO`, and the local LLM `Qwen/Qwen2.5-0.5B-Instruct`. TOOL_03 runs real `torchxrayvision` chest X-ray weights when an image is attached. PACS, HL7/FHIR device ingestion, CT/MRI models and the external ML risk model are **set aside as future work** and are not connected. See [Future Work](FUTURE_WORK.md).
+> **Portfolio scope:** Qwen3 1.7B through Ollama selects workflow steps. MCP serves clinical tools, and the mandatory safety layer, report verification, and clinician decisions run independently. Optional neural tools and the earlier CUDA acceptance build are documented below. PACS, HL7/FHIR device ingestion, CT/MRI models, and external ML risk remain [future work](FUTURE_WORK.md).
 >
 > **Not validated, not production ready:** there is no real authentication, no durable checkpoint store and no encrypted storage, the knowledge base holds 4 synthetic protocols, and no hospital system is connected. This document reports engineering results only.
 
@@ -28,7 +28,7 @@ Unlike a single-prompt chatbot or standalone classifier, `Agentix_1` separates *
   - `agent_state.py`: Typed `TriageState` with provenance, missing-data tracking (never imputing `None`), additive reducers for `tool_trace`, `warning_signs`, `conflicting_findings`, `escalation_records`, `errors`, and HITL state.
   - `agent_prompts.py`: Bounded clinical orchestrator prompt enforcing non-fabrication and clinician oversight.
   - `workflow.py`: Stateful graph with `intake_node`, `orchestrator_node`, tool nodes (`nlp_node`, `vitals_node`, `image_node`, `rag_node`, `risk_node`), `safety_gate_node`, `escalation_node`, `report_node`, `human_validation_node` (LangGraph `interrupt()`), and `documentation_node`.
-  - `triage_agent.py`: `EmergencyTriageAgent` wrapper managing `MemorySaver` checkpoints, `start_triage()`, and `submit_human_validation()` (`Command(resume=...)`).
+  - `triage_agent.py`: `EmergencyTriageAgent` wraps intake and clinician-review operations. The FastAPI lifecycle attaches a database-backed LangGraph checkpointer.
 - **Specialized Tools (`tools/` — All 8 Implemented):**
   - `TOOL_01` `medical_nlp_tool.py`: Bilingual (EN/FR) Clinical NER + `SNOMED-CT` / `ICD-10-CM` / `RxNorm` terminology normalization (`clinical_terminology_service.py`) + neural NER `d4data/biomedical-ner-all` on CUDA through the MCP model stack (`clinical_bert_service.py`) + optional LLM NER.
   - `TOOL_02` `vital_signs_tool.py`: Explicit unit conversions (`°F` → `°C`, `kPa` → `mmHg`), plausibility validation, PALS pediatric/adult/pregnancy pathways, official `RCP-NEWS2-2017` (`Scale 1`/`Scale 2`), timestamped trends, and FHIR R4 / HL7v2 ORU ingestion (`device_integration_service.py`).
@@ -69,7 +69,7 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
 
 | Verification Check | Command / Target | Outcome | Scope & Notes |
 | :--- | :--- | :--- | :--- |
-| **Backend automated tests** | `python -m pytest -q -rs` | **99 passed, 1 skipped** | Includes the three-patient queue, reassessment, alert ownership and acknowledgment, audit visibility, approved-document retrieval, and 16-bit preprocessing. The optional pretrained-model test is skipped in the deterministic suite. |
+| **Backend automated tests** | `python -m pytest -q -rs` | **109 passed, 1 skipped** | Includes strict LLM choice, hosted response schema, pause and retry, restart recovery, triage completion and retained patient history, alert handoff, approved-document retrieval, 16-bit preprocessing, and standalone backup and restore. The optional pretrained-model test is skipped in the deterministic suite. |
 | **Frontend type-check and build** | `npm run build` from `frontend/` | **Passed** | TypeScript and Vite production build. |
 | **Browser workflow** | [Three-patient queue demo](USER_AND_BUSINESS_GUIDE.md#three-patient-queue-demo) | **Passed** | New vitals moved QUEUE-A from third (routine) to first (urgent) after reassessment. |
 
@@ -99,7 +99,7 @@ React 18 + TypeScript + Vite **Blueprint Clinical Command Center** workstation w
 - **`TOOL_03` runtime (`evaluation/results/imaging_results.json`, CPU, `2026-12-13`):** model load `237.58 ms` with weights cached on disk; preprocess mean `41.42 ms`; inference mean `224.44 ms`, p50 `216.78 ms`, p95 `293.97 ms` over 20 runs; repeat maximum score delta `0.0`; reference-image score delta `4e-05`. The agent chose `TOOL_03` on its own in the full workflow, the tool returned `success`, and the report verification was `supported` with 13 claims checked. End to end `671.57 ms`. These are engineering indicators on public test images. They are **not** a measure of diagnostic accuracy, and scores stay raw and uncalibrated.
 - **Radiologist-labeled X-ray benchmarks:** The initial [published-label benchmark](../evaluation/results/radiologist_labeled_imaging.json) identified a 16-bit PNG conversion issue. The [preprocessing retest](../evaluation/results/high_bit_imaging_retest.json) compared the old conversion with the fix on 433 fresh TAIX-Ray images and also evaluated PTX-498. Its results report misses and false alarms by finding.
 - **Pneumothorax comparison:** The current DenseNet missed **401 of 498** positive PTX-498 cases. The offline EfficientNet-B5 candidate missed **64 of 498** at the tested 0.20 cutoff and raised **71 false alarms among 400 negatives** in a separate NIH subset. PTX-498 contains only positives. The NIH subset has possible training-source overlap. Those results describe the tested settings and samples. [Benchmark methods and counts](../evaluation/results/pneumothorax_pretrained_comparison.json)
-- **Local LLM over MCP (`docs/MODEL_AND_MCP_ARCHITECTURE.md`):** the default brain is `Qwen/Qwen2.5-0.5B-Instruct` (fp16), served by the MCP server and run on **CUDA**. No API key is needed, and no patient text leaves the machine. The model picks the next step from a closed list of options. A pick outside the list is retried once, then the rule-based planner takes over and the trace records the mode. Ollama with `qwen2.5:7b-instruct` remains an optional alternative ([Local LLM Setup](LOCAL_LLM_SETUP.md)).
+- **Local LLM planner:** The portfolio defaults to Qwen3 1.7B through Ollama. Ollama constrains the model to the currently available choices, and the backend validates the selection. Model failures pause the encounter and can be retried by the clinician. The hosted profile uses GPT-4.1 mini with a server-side API key. See [model comparison and setup](LOCAL_LLM_SETUP.md).
 - **Safety guard for small models:** `orchestrator_node` forces `medical_nlp_extractor` when the clinical narrative is not yet structured, and `build_agent_options` does not offer `generate_report` in that case. In an early run the model skipped NLP, which hid a chest-pain red flag. The guard closes that gap.
 - **Measured on the test PC (i5-12400F, 32 GB DDR4-3200, GTX 1650 Super 4 GB), CUDA build (`2026-12-14`):** the local LLM loads in `2.9 s`. A P001 run reaches its first question in `3.5 s` and the clinician gate in `38.7 s`. The 9-run acceptance pass takes `32.3 s` on average (median `30.6 s`, slowest `39.4 s`). On the earlier CPU build the same P001 run took `79.8 s`. The rule-based fallback stays available, so a rejected model step does not block triage.
 
@@ -111,7 +111,7 @@ To move from this **prototype MVP** to live Emergency Department operation, the 
 
 ### Priority 1 — Security, Reliability & Persistence Blockers
 1. **Real Authentication & Server-Side RBAC:** Encounter routes (run, upload, answer, read, list, reports, audit, patient history, alerts) require a prototype bearer token from `AGENTIX_CLINICIAN_TOKENS`. The server sets the reviewer identity from the token, and CORS uses an origin allowlist. Tokens are static: no expiry, no revocation, no holder audit. Next: Hospital SSO (OIDC / SAML / SMART on FHIR), signed JWTs on every route, secret rotation, and HTTPS/TLS.
-2. **Durable LangGraph Checkpointing:** Replace `MemorySaver()` with `langgraph-checkpoint-postgres` so paused HITL encounters survive server restarts and work across multiple worker replicas.
+2. **Verify Checkpoint Failover:** The local SQLite workflow resumes across backend processes. Verify PostgreSQL recovery and concurrent transitions across replicas before a shared deployment.
 3. **Production Database & PHI Encryption:** Move from local SQLite (`agentix.db`) to encrypted PostgreSQL with Alembic migrations, automated backups, and tamper-evident WORM/SIEM audit forwarding.
 4. **Distributed Alerting & SLAs:** Add server-push WebSockets/SSE backed by Redis Pub/Sub, Kafka, or RabbitMQ, hospital pager/nurse-call integration, and unacknowledged-alert timeout escalation.
 
@@ -130,5 +130,5 @@ To move from this **prototype MVP** to live Emergency Department operation, the 
 
 ## 5. Immediate Next-Step Recommendations
 1. **Raise the local model's share of decisions.** In the acceptance run the 0.5B model chose 20 of 39 steps; the guard rejected the others. Test a larger model in 4-bit, or split models across GPU and CPU, and compare step choice and latency with the planner on the same scripted cases.
-2. **Implement Durable Persistence & Auth First:** Swap `MemorySaver` for PostgreSQL checkpointing and add JWT auth middleware before any clinical pilot.
+2. **Verify Deployment Persistence and Authentication:** Test the PostgreSQL profile across workers and integrate identity management before a clinical pilot.
 3. **Expand Evaluation Benchmarks:** Add a multi-case synthetic/de-identified benchmark script in `tests/` to measure tool selection accuracy, red-flag sensitivity, false-negative rate, and p95 latency across diverse ED presentations.

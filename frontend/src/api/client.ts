@@ -6,8 +6,10 @@ import type {
   HealthStatus,
   HumanValidationPayload,
   ModelStackReport,
+  PatientHistory,
   PatientIntakePayload,
   ProgressEvent,
+  TriageCompletion,
   TriageEncounterResult,
 } from '../types';
 
@@ -99,7 +101,7 @@ async function* readProgressStream(response: Response): AsyncGenerator<ProgressE
 
 async function postWithProgress<T>(
   url: string,
-  fallbackUrl: string,
+  fallbackUrl: string | null,
   payload: unknown,
   onEvent?: ProgressListener,
 ): Promise<T> {
@@ -110,7 +112,7 @@ async function postWithProgress<T>(
   });
 
   if (!response.ok) {
-    if (response.status === 404 || response.status === 405) {
+    if (fallbackUrl && (response.status === 404 || response.status === 405)) {
       // Older server without the stream route: run without live steps.
       onEvent?.({
         type: 'info',
@@ -227,8 +229,19 @@ export const apiClient = {
   listEncounters: () =>
     requestJson<{ encounters: TriageEncounterResult[] }>('/api/triage/encounters'),
 
+  retryPlannerStream: (encounterId: string, onEvent: ProgressListener) =>
+    postWithProgress<TriageEncounterResult>(
+      `/api/triage/encounters/${encodeURIComponent(encounterId)}/retry-planner/stream`, null, {}, onEvent,
+    ),
+
   getEncounter: (encounterId: string) =>
     requestJson<TriageEncounterResult>(`/api/triage/encounters/${encounterId}`),
+
+  completeTriage: (encounterId: string) =>
+    requestJson<TriageCompletion>(`/api/triage/encounters/${encodeURIComponent(encounterId)}/complete`, { method: 'POST' }),
+
+  getPatientHistory: (patientId: string) =>
+    requestJson<PatientHistory>(`/api/patients/${encodeURIComponent(patientId)}/history`),
 
   getAlerts: () => requestJson<{ alerts: EscalationAlert[] }>('/api/triage/alerts'),
 

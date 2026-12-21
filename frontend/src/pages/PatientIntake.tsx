@@ -8,9 +8,11 @@ import type { PatientIntakePayload, TriageEncounterResult } from '../types';
 
 interface PatientIntakeProps {
   onComplete: (result: TriageEncounterResult) => void;
+  plannerMode?: string;
+  demoEnabled: boolean;
 }
 
-export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
+export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete, plannerMode, demoEnabled }) => {
   const live = useLiveRun<TriageEncounterResult>();
   const [autoRun, setAutoRun] = useState(true);
 
@@ -33,32 +35,31 @@ export const PatientIntake: React.FC<PatientIntakeProps> = ({ onComplete }) => {
       {live.error && <ErrorBanner title="Triage Workflow Execution Error" message={live.error} />}
 
       <div className="panel-blueprint" style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 }}>
+        {demoEnabled && <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 }}>
           <input
             type="checkbox"
             checked={autoRun}
             onChange={(e) => setAutoRun(e.target.checked)}
             disabled={live.running}
           />
-          Autonomous run: start the agent as soon as a scenario is loaded
-        </label>
+          Run assessment after loading a scenario
+        </label>}
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          Safety checks run before the agent chooses optional tools.
+          {plannerMode && (plannerMode === 'deterministic' ? 'Planner: rules only' : `Planner: ${plannerMode}`)}
         </span>
       </div>
-
-      <PatientForm
-        submitting={live.running}
-        autoRunOnScenario={autoRun}
-        onLoadScenario={(id) => apiClient.getScenario(id)}
-        onSubmit={handleSubmit}
-      />
 
       <RunProgressPanel
         running={live.running}
         events={live.events}
         startedAt={live.startedAt}
         error={live.error}
+      />
+      <PatientForm
+        submitting={live.running}
+        autoRunOnScenario={autoRun}
+        onLoadScenario={demoEnabled ? apiClient.getScenario : undefined}
+        onSubmit={handleSubmit}
       />
     </div>
   );

@@ -10,6 +10,7 @@ import pytest
 # Tests must not call a live local model. Force the deterministic planner before
 # app.config reads the .env file.
 os.environ["AGENTIX_LLM_PROVIDER"] = "deterministic"
+os.environ["AGENTIX_REQUIRE_LLM_PLANNER"] = "false"
 # Tests run the deterministic engines: no model download and no MCP subprocess.
 os.environ["AGENTIX_ENABLE_LOCAL_MODELS"] = "false"
 os.environ["AGENTIX_ENABLE_MCP_TOOLS"] = "false"

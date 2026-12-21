@@ -1,9 +1,9 @@
 """Domain models for triage tool contracts, tracing, and human validation."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.patient import utc_now
 
@@ -14,6 +14,22 @@ class ValidationStatus(str, Enum):
     MODIFIED = "modified"
     REJECTED = "rejected"
     ADDITIONAL_INFO_REQUESTED = "additional_info_requested"
+
+
+FINAL_VALIDATION_STATUSES = frozenset({ValidationStatus.APPROVED, ValidationStatus.MODIFIED, ValidationStatus.REJECTED})
+
+
+class TriageCompletion(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    encounter_id: str
+    completed_by: str
+    completed_at: datetime
+
+    @field_validator("completed_at")
+    @classmethod
+    def normalize_timestamp(cls, value: datetime) -> datetime:
+        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 class SafetyStatus(str, Enum):

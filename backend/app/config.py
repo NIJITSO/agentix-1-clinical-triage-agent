@@ -1,5 +1,6 @@
 """Application configuration for Agentix_1."""
 
+import os
 from pathlib import Path
 from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -14,12 +15,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="AGENTIX_",
         # Absolute path: the MCP model server runs with the backend folder as cwd.
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=os.environ.get("AGENTIX_ENV_FILE", str(PROJECT_ROOT / ".env")),
         extra="ignore",
     )
 
     app_name: str = "Agentix_1 Emergency Triage Clinical Decision Support"
     app_version: str = "0.1.0-prototype"
+    frontend_dist: Path | None = None
+    demo_enabled: bool = True
     prototype_disclaimer: str = (
         "CLINICAL DECISION-SUPPORT PROTOTYPE ONLY. "
         "Does not replace qualified clinical judgment or establish an autonomous diagnosis or triage priority."
@@ -29,8 +32,9 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite+aiosqlite:///{(PROJECT_ROOT / 'backend' / 'agentix.db').as_posix()}"
 
     # LLM configuration
-    llm_provider: Literal["auto", "openai", "gemini", "ollama", "hf", "deterministic"] = "auto"
-    llm_model: str = "gpt-4o-mini"
+    llm_provider: Literal["auto", "openai", "gemini", "ollama", "hf", "deterministic"] = "ollama"
+    llm_model: str = "qwen3:1.7b"
+    require_llm_planner: bool = True
     openai_api_key: str | None = None
     openai_base_url: str | None = None
     gemini_api_key: str | None = None
@@ -59,7 +63,7 @@ class Settings(BaseSettings):
     clinical_bert_model: str = "samrawal/bert-base-uncased_clinical-ner"
 
     # Pretrained models served over MCP
-    enable_local_models: bool = True
+    enable_local_models: bool = False
     enable_mcp_tools: bool = True
     mcp_call_timeout_seconds: float = 900.0
     model_device: Literal["auto", "cpu", "cuda"] = "auto"

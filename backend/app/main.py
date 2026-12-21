@@ -4,13 +4,16 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.knowledge_routes import router as knowledge_router
 from app.api.patient_routes import router as patient_router
 from app.api.report_routes import router as report_router
 from app.api.system_routes import router as system_router
 from app.api.triage_routes import router as triage_router
+from app.agents.triage_agent import triage_agent
 from app.config import settings
+from app.database.checkpoints import open_checkpoint_store
 from app.database.connection import init_db
 from app.mcp.client import mcp_client
 from app.services.llm_service import llm_service
@@ -21,14 +24,16 @@ from app.services.medical_protocol_service import protocol_service
 async def lifespan(app: FastAPI):
     await init_db()
     protocol_service.load_protocols()
-    # Start the MCP model server. The pretrained weights live in that process.
-    if settings.enable_mcp_tools:
-        await mcp_client.start()
-    try:
-        yield
-    finally:
-        if settings.enable_mcp_tools:
-            await mcp_client.stop()
+    async with open_checkpoint_store() as checkpoint_store:
+        with triage_agent.use_checkpoint_store(checkpoint_store):
+            # The optional pretrained weights live in the MCP process.
+            if settings.enable_mcp_tools:
+                await mcp_client.start()
+            try:
+                yield
+            finally:
+                if settings.enable_mcp_tools:
+                    await mcp_client.stop()
 
 
 app = FastAPI(
@@ -69,7 +74,12 @@ async def health_check() -> dict:
         "app_name": settings.app_name,
         "version": settings.app_version,
         "llm_mode": llm_service.active_mode,
+        "demo_enabled": settings.demo_enabled,
         "mcp_enabled": settings.enable_mcp_tools,
         "indexed_protocol_chunks": chunk_count,
         "disclaimer": settings.prototype_disclaimer,
     }
+
+
+if settings.frontend_dist is not None:
+    app.mount("/", StaticFiles(directory=settings.frontend_dist, html=True), name="workstation")

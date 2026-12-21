@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { AlertPanel } from '../components/AlertPanel';
+import { PatientHistoryPanel } from '../components/PatientHistoryPanel';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/ui/FeedbackStates';
 import { SafetyStatusBadge, ValidationStatusBadge } from '../components/ui/StatusBadge';
 import type { EscalationAlert, HealthStatus, TriageEncounterResult } from '../types';
@@ -14,6 +15,7 @@ interface DashboardProps {
   onRefresh: () => void;
   onAlertUpdated: (alert: EscalationAlert) => void;
   onSelectEncounter: (encounter: TriageEncounterResult) => void;
+  onOpenEncounter: (encounterId: string) => Promise<void>;
   onStartIntake: () => void;
 }
 
@@ -26,6 +28,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onRefresh,
   onAlertUpdated,
   onSelectEncounter,
+  onOpenEncounter,
   onStartIntake,
 }) => {
   const pendingReviewCount = encounters.filter(
@@ -126,8 +129,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {encounters.length === 0 ? (
               <div className="panel-body">
                 <EmptyState
-                  title="No Triage Encounters Recorded"
-                  description="Start a new patient intake (or load Scenario P001) to execute the EmergencyTriageAgent workflow."
+                  title="No Active Triage Encounters"
+                  description="Start an intake or search Patient History below."
                   action={
                     <button type="button" className="btn btn-primary btn-sm" onClick={onStartIntake}>
                       Open Patient Intake
@@ -185,6 +188,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </table>
               </div>
             )}
+            <PatientHistoryPanel onOpenEncounter={onOpenEncounter} />
           </section>
 
           {/* Right: Alerts + Recent Agent Activity + System Status */}

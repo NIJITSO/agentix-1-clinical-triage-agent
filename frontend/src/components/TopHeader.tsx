@@ -83,9 +83,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             if (e.key === 'Enter') saveToken();
           }}
         />
-        <span className="env-chip">ENV: PROTOTYPE / DEV</span>
+        {health && <span className="env-chip">{health.demo_enabled ? 'DEMO' : 'STANDALONE WORKSTATION'}</span>}
         <span className={`env-chip ${health?.status === 'ok' ? 'accent' : ''}`}>
-          AGENT: {health?.status === 'ok' ? 'OPERATIONAL' : 'OFFLINE'}
+          API: {health?.status === 'ok' ? 'ONLINE' : 'OFFLINE'}
         </span>
         {reviewerId && <span className="env-chip">REVIEWER: {reviewerId}</span>}
 

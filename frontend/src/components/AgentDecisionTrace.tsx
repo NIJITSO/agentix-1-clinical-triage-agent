@@ -19,7 +19,7 @@ export const AgentDecisionTrace: React.FC<AgentDecisionTraceProps> = ({ decision
     <section className="panel" aria-labelledby="decision-trace-heading">
       <div className="panel-header">
         <h2 id="decision-trace-heading" className="panel-title">
-          <BrainCircuit size={15} color="var(--accent-primary)" /> Agent Decision Trace — what it knew, what it chose, why
+          <BrainCircuit size={15} color="var(--accent-primary)" /> Agent Decision Trace
         </h2>
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
           {agentMode === 'baseline' ? 'BASELINE PIPELINE' : 'AGENT'} · {decisions.length} DECISION
@@ -39,8 +39,15 @@ export const AgentDecisionTrace: React.FC<AgentDecisionTraceProps> = ({ decision
                     STEP {decision.step}
                   </span>
                   <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                    {decision.mode}
+                    {decision.model ? `${decision.mode} · ${decision.model}` : decision.mode}
                   </span>
+                  {decision.planner_duration_ms != null && (
+                    <span className="mono tabular" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                      {decision.planner_duration_ms < 1000
+                        ? `${decision.planner_duration_ms} ms`
+                        : `${(decision.planner_duration_ms / 1000).toFixed(2)} s`} planning
+                    </span>
+                  )}
                 </div>
 
                 <div style={{ minWidth: 0 }} className="stack-sm">
@@ -52,6 +59,9 @@ export const AgentDecisionTrace: React.FC<AgentDecisionTraceProps> = ({ decision
                       {(decision.observed.symptoms ?? []).map((s) => (
                         <Chip key={`sym-${s}`}>{s}</Chip>
                       ))}
+                      {decision.observed.vital_analysis_status === 'completed' && (
+                        <Chip>No missing vitals</Chip>
+                      )}
                       {(decision.observed.missing_measurements ?? []).map((m) => (
                         <Chip key={`miss-${m}`} tone="warn">
                           missing: {m}

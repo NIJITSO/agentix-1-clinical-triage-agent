@@ -74,6 +74,7 @@ def build_triage_observations(state: dict[str, Any]) -> dict[str, Any]:
         "symptoms": documented_symptoms(state),
         "negated_symptoms": _dedupe(list(nlp.get("negated_symptoms") or [])),
         "available_measurements": available_measurements,
+        "vital_analysis_status": vitals.get("analysis_status"),
         "missing_measurements": _dedupe(list(vitals.get("missing_measurements") or [])),
         "abnormal_observations": _dedupe(list(vitals.get("abnormal_findings") or [])),
         "safety_alerts": _dedupe(list(vitals.get("safety_alerts") or [])),

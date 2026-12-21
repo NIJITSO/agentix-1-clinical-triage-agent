@@ -198,10 +198,10 @@ def evaluate_clinical_guardrails(
     has_dyspnea = _has_concept(combined_text, "DYSPNEA")
     if has_chest_pain and has_dyspnea:
         triggered_rules.append("RED_FLAG_CHEST_PAIN_DYSPNEA")
-        evidence.append("Concurrent chest pain and difficulty breathing reported")
+        evidence.append("Concurrent chest symptoms and difficulty breathing reported")
     elif has_chest_pain and age is not None and age >= 50:
         triggered_rules.append("RED_FLAG_CHEST_PAIN_AGE_50_PLUS")
-        evidence.append(f"Chest pain in patient aged {age}")
+        evidence.append(f"Chest symptoms reported in patient aged {age}")
 
     # Rule 3: Severe tachycardia or bradycardia
     if isinstance(hr, (int, float)):

@@ -1,5 +1,21 @@
 # Acceptance and Performance Report
 
+## Portfolio intake timing with Ollama
+
+Measured locally on the GTX 1650 SUPER with Qwen3 1.7B. The fixture load is a GET that fills the form. The assessment is the streamed POST and the wall time below includes the time until its final result. P001's follow-up and report phases exclude clinician input time. Each row is one observed run per mode.
+
+| Scenario and phase | Older rule-based demo | Current Ollama demo |
+| --- | ---: | ---: |
+| Load a scenario into intake | 2–3 ms | 2–3 ms |
+| P001 intake to blood-pressure question | 51 ms | 9.54 s |
+| P001 after answer to report | 38 ms | 24.00 s |
+| P008 intake to report | 45 ms | 26.60 s |
+| P002 baseline intake to report | — | 26.73 s |
+
+The Ollama traces recorded six model choices across the P001 phases and five choices each for P008 and P002. Individual planner nodes took about 2.0–9.5 seconds. For P008, the vital-sign and risk-score tools took about 2–3 ms each, with roughly 4.4 seconds in clinical note extraction and 4.3 seconds in report generation. P001's updated vitals produced a NEWS2 score of 7 and a qSOFA score of 1 in the software trace. These measurements apply to the synthetic inputs and this machine. They do not measure clinical accuracy.
+
+Intake shows the connected planner mode. The completed encounter's **Agent Decision Trace** shows the provider, model, and time spent getting each planning decision.
+
 Date: 2026-12-14
 Build: pretrained models over MCP, CUDA device, agent-driven workflow
 Data: synthetic patient scenarios P001–P008 shipped with the app. No real patient data.

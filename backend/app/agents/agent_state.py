@@ -29,6 +29,7 @@ class TriageState(TypedDict):
     reported_symptoms: list[str]
     raw_vital_signs: dict[str, Any]
     image_references: list[dict[str, Any]]
+    original_intake: dict[str, Any]
 
     # Tool outputs
     patient_record: Optional[dict[str, Any]]
@@ -66,6 +67,7 @@ class TriageState(TypedDict):
     # Orchestration & planning
     execution_plan: Annotated[list[str], add]
     next_action: Optional[str]
+    planner_error: Optional[str]
     iteration_count: int
     max_iterations: int
 

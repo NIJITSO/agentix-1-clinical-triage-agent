@@ -165,13 +165,15 @@ export const ModelStack: React.FC = () => {
             </div>
 
             <div className="panel-blueprint" style={{ padding: '14px 16px' }}>
-              <div className="section-heading" style={{ marginBottom: 6 }}>Reasoning Brain</div>
+              <div className="section-heading" style={{ marginBottom: 6 }}>Reasoning Model</div>
               <div className="mono" style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
                 {data.llm.active_mode}
               </div>
-              <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                {data.llm.hf_model}
-              </div>
+              {data.llm.active_mode !== 'deterministic' && (
+                <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {data.llm.active_mode === 'hf' ? data.llm.hf_model : data.llm.ollama_model}
+                </div>
+              )}
             </div>
 
             <div className="panel-blueprint" style={{ padding: '14px 16px' }}>

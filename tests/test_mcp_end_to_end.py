@@ -8,11 +8,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.agents.triage_agent import EmergencyTriageAgent
+from app.api import triage_routes
 from app.config import settings
 from app.database import connection
 from app.main import app
 from app.mcp.client import MCPUnavailable, mcp_client
 from app.services.medical_protocol_service import protocol_service
+from app.services.llm_service import PlannerUnavailable, llm_service
 from app.services.tool_gateway import tool_gateway
 
 
@@ -174,6 +177,8 @@ def test_review_addenda_reassess_new_vitals_and_notes_through_mcp(mcp_api):
     assert note in intake["clinical_notes"]
     measurements = intake.get("vital_signs") or intake["raw_vital_signs"]
     assert measurements["oxygen_saturation"] == 88
+    assert intake["patient_description"] == "Mild cough."
+    assert intake["original_intake"]["vital_signs"]["oxygen_saturation"] == 98
 
 
 def test_clinicians_claim_and_acknowledge_mcp_alerts(mcp_api):
@@ -269,3 +274,156 @@ def test_triage_queue_promotes_patient_after_new_vitals_through_mcp(mcp_api):
         for step in updated["tool_trace"]
     )
     assert ranked_patients() == [("QUEUE-A", urgent), ("QUEUE-B", urgent), ("QUEUE-C", elevated)]
+
+
+def test_complete_triage_removes_only_reviewed_encounter_and_preserves_history(mcp_api, monkeypatch):
+    intake = mcp_api.get("/api/patients/sample/p001").json()
+    intake["vital_signs"].update({
+        "blood_pressure_systolic": 120, "blood_pressure_diastolic": 78,
+        "body_temperature": 37, "respiratory_rate": 16,
+    })
+    start = mcp_api.post("/api/triage/run", json=intake, headers=AUTH)
+    assert start.status_code == 200, start.text
+    initial = start.json()
+    assert initial["status"] == "awaiting_human_validation"
+    encounter_id = initial["encounter_id"]
+    url = f"/api/triage/encounters/{encounter_id}"
+    complete_url = f"{url}/complete"
+    history_url = f"/api/patients/{initial['patient_id']}/history"
+    report_url = f"/api/reports/{encounter_id}"
+
+    assert mcp_api.post(complete_url).status_code == 401
+    assert mcp_api.post(complete_url, headers={"Authorization": "Bearer test-guest-token"}).status_code == 403
+    assert mcp_api.post("/api/triage/encounters/unknown/complete", headers=AUTH).status_code == 404
+    assert mcp_api.post(complete_url, headers=AUTH).status_code == 409
+
+    alert, = initial["escalation_records"]
+    handoff = f"/api/triage/alerts/{alert['audit_reference']}"
+    for action in ("claim", "acknowledge"):
+        assert mcp_api.post(f"{handoff}/{action}", headers=NURSE).status_code == 200
+    approved = mcp_api.post(f"{url}/validate", json={"action": "Approve"}, headers=AUTH)
+    assert approved.status_code == 200, approved.text
+    report = mcp_api.get(report_url, headers=AUTH).json()
+    record, = mcp_api.get(history_url, headers=AUTH).json()["encounters"]
+    assert record["triage_completion"] is None
+
+    # A different visit for the same patient remains in the active queue.
+    next_visit = mcp_api.post("/api/triage/run", json=intake, headers=AUTH)
+    assert next_visit.status_code == 200, next_visit.text
+    next_id = next_visit.json()["encounter_id"]
+
+    def queue_ids():
+        queue = mcp_api.get("/api/triage/encounters", headers=AUTH).json()["encounters"]
+        return [item["encounter_id"] for item in queue]
+
+    assert queue_ids() == [encounter_id, next_id]
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        responses = list(workers.map(lambda headers: mcp_api.post(complete_url, headers=headers), (AUTH, NURSE)))
+    assert all(response.status_code == 200 for response in responses), [response.text for response in responses]
+    completion = responses[0].json()
+    assert responses[1].json() == completion
+    assert completion["encounter_id"] == encounter_id
+    assert completion["completed_by"] in {"DR-NAFII", "NURSE-02"}
+    assert queue_ids() == [next_id]
+    assert mcp_api.get(report_url, headers=AUTH).json() == report
+    assert mcp_api.post(f"{url}/validate/stream", json={"action": "Reject"}, headers=AUTH).status_code == 409
+    assert mcp_api.post("/api/triage/run", json={**intake, "encounter_id": encounter_id}, headers=AUTH).status_code == 409
+
+    # Recreate the in-memory agent to exercise durable reads without its checkpoint.
+    monkeypatch.setattr(triage_routes, "triage_agent", EmergencyTriageAgent())
+    assert queue_ids() == [next_id]
+    next_record, archived_record = mcp_api.get(history_url, headers=AUTH).json()["encounters"]
+    assert archived_record == {**record, "triage_completion": completion}
+    assert next_record["encounter_id"] == next_id and next_record["triage_completion"] is None
+    archived = mcp_api.get(url, headers=AUTH).json()
+    assert archived["triage_completion"] == completion
+    assert archived["triage_report"] == report["report"]
+    assert archived["escalation_records"][0]["handoff"]["acknowledged_at"]
+    events = mcp_api.get(f"{report_url}/audit", headers=AUTH).json()["events"]
+    event, = [item for item in events if item["event_type"] == "TRIAGE_COMPLETED"]
+    assert event["actor_id"] == completion["completed_by"]
+
+
+def test_required_llm_pauses_and_retries_without_skipping_safety(mcp_api, monkeypatch):
+    monkeypatch.setattr(settings, "require_llm_planner", True)
+    unavailable = True
+
+    async def choose(*, system_prompt, observations, options):
+        if unavailable:
+            raise PlannerUnavailable("The model is offline.")
+        step = llm_service._rule_based_step(observations=observations, options=options)
+        return {**step, "mode": "test_llm", "model": "test-model"}
+
+    monkeypatch.setattr(llm_service, "decide_next_step", choose)
+    intake = mcp_api.get("/api/patients/sample/p001").json()
+    intake["vital_signs"].update({
+        "blood_pressure_systolic": 120, "blood_pressure_diastolic": 78,
+        "body_temperature": 37, "respiratory_rate": 16,
+    })
+    assert mcp_api.post("/api/triage/run?mode=baseline", json=intake, headers=AUTH).status_code == 409
+    response = mcp_api.post("/api/triage/run", json=intake, headers=AUTH)
+    assert response.status_code == 200, response.text
+    paused = response.json()
+    assert paused["status"] == "planner_paused"
+    assert not paused["triage_report"]
+    assert paused["escalation_records"][0]["alert_type"] == "RED_FLAG_HYPOXEMIA"
+    assert [step["mode"] for step in paused["decision_trace"]] == ["planner_unavailable"]
+
+    unavailable = False
+    url = f"/api/triage/encounters/{paused['encounter_id']}/retry-planner/stream"
+    response = mcp_api.post(url, headers=AUTH)
+    assert response.status_code == 200, response.text
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert not any(event["type"] == "error" for event in events), events
+    result, = [event["result"] for event in events if event["type"] == "result"]
+    assert result["status"] == "awaiting_human_validation"
+    assert result["planner_error"] is None
+    assert result["triage_report"]
+    assert {step["mode"] for step in result["decision_trace"][1:]} == {"test_llm"}
+    repeat = next(step for step in result["decision_trace"] if step["chose"] == "repeat_search")
+    assert repeat["mode"] == "test_llm"
+    assert sum(step["tool_id"] == "TOOL_04" for step in result["tool_trace"]) == 2
+    assert result["decision_trace"][-1]["chose"] == "generate_report"
+
+
+def test_reopening_database_resumes_question_and_review_and_keeps_original_intake(monkeypatch, tmp_path):
+    database_url = f"sqlite+aiosqlite:///{(tmp_path / 'restart.db').as_posix()}"
+    engine = create_async_engine(database_url)
+    monkeypatch.setattr(connection, "engine", engine)
+    monkeypatch.setitem(connection.AsyncSessionLocal.kw, "bind", engine)
+
+    with TestClient(app) as first:
+        case = first.get("/api/patients/sample/p001").json()
+        case["medical_history"] = "Synthetic prior history for source preservation."
+        intake = first.post("/api/triage/run", headers=AUTH, json=case).json()
+        assert intake["status"] == "awaiting_follow_up"
+        encounter_id = intake["encounter_id"]
+
+    url = f"/api/triage/encounters/{encounter_id}"
+    with TestClient(app) as second:
+        paused = second.get(url, headers=AUTH).json()
+        assert paused["decision_trace"] == intake["decision_trace"]
+        answer = second.post(f"{url}/answer", headers=NURSE, json={"vital_signs": {
+            "blood_pressure_systolic": 100, "blood_pressure_diastolic": 65,
+            "body_temperature": 37, "respiratory_rate": 18,
+        }})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["status"] == "awaiting_human_validation"
+
+    with TestClient(app) as third:
+        decision = third.post(f"{url}/validate", headers=AUTH, json={"action": "Approve"})
+        assert decision.status_code == 200, decision.text
+        assert decision.json()["validation_status"] == "approved"
+
+    with TestClient(app) as fourth:
+        archived = fourth.get(f"/api/patients/{case['patient_id']}/history", headers=AUTH).json()["encounters"][0]
+        source = archived["intake"]
+        assert source["patient_description"] == case["patient_description"]
+        assert source["medical_history"] == case["medical_history"]
+        assert source["original_intake"]["vital_signs"]["blood_pressure_systolic"] is None
+        assert source["vital_signs"]["blood_pressure_systolic"] == 100
+        events = fourth.get(f"/api/reports/{encounter_id}/audit", headers=AUTH).json()["events"]
+        recorded = next(event for event in events if event["event_type"] == "HUMAN_VALIDATION_APPROVE")
+        assert recorded["actor_id"] == "DR-NAFII"
+        assert recorded["details"]["action"] == "Approve"
+        fourth.portal.call(engine.dispose)

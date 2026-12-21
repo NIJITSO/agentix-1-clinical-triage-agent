@@ -373,6 +373,7 @@ UNCERTAINTY_CUES = (
 
 RESOLVED_CUES = (
     r"\bstopped\b",
+    r"\bdisappeared\b",
     r"\bresolved\b",
     r"\bsubsided\b",
     r"\bwent away\b",
@@ -554,7 +555,7 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
     text_lower = text.lower()
     entities: list[NormalizedClinicalEntity] = []
     warning_signs: set[str] = set()
-    seen_spans: set[tuple[str, str, bool]] = set()
+    seen_spans: set[tuple[str, str, bool, str]] = set()
 
     for entry in CLINICAL_CONCEPTS:
         for pattern in entry.patterns:
@@ -573,14 +574,16 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
                     effective_system = "UNMAPPED"  # type: ignore[assignment]
                     effective_code = None
 
-                dedup_key = (entry.canonical, effective_type, negated)
+                temporal_status, recurrent = _infer_temporal_status(
+                    text_lower, m.start(), m.end(), effective_type
+                )
+                surface = text[m.start():m.end()]
+                preferred = surface.capitalize() if surface.lower() in {"chest discomfort", "chest tightness"} else entry.canonical
+                dedup_key = (preferred, effective_type, negated, temporal_status)
                 if dedup_key in seen_spans:
                     continue
                 seen_spans.add(dedup_key)
 
-                temporal_status, recurrent = _infer_temporal_status(
-                    text_lower, m.start(), m.end(), effective_type
-                )
                 is_mapped = effective_system != "UNMAPPED" and effective_code is not None
                 ent_confidence = _compute_entity_confidence(
                     mapped=is_mapped,
@@ -591,9 +594,9 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
 
                 entities.append(
                     NormalizedClinicalEntity(
-                        surface_text=text[m.start() : m.end()],
+                        surface_text=surface,
                         canonical_term=entry.canonical,
-                        preferred_display=entry.canonical,
+                        preferred_display=preferred,
                         entity_type=effective_type,
                         terminology_system=effective_system,
                         concept_code=effective_code,
@@ -612,7 +615,7 @@ def extract_normalized_entities(text: str) -> tuple[list[NormalizedClinicalEntit
                     )
                 )
                 if entry.is_warning_sign and not negated and temporal_status not in ("historical", "resolved"):
-                    warning_signs.add(entry.canonical)
+                    warning_signs.add(preferred)
 
     return entities, warning_signs
 

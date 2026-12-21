@@ -14,7 +14,7 @@ interface PatientFormProps {
   initialData?: PatientIntakePayload;
   submitting: boolean;
   autoRunOnScenario?: boolean;
-  onLoadScenario: (scenarioId: string) => Promise<PatientIntakePayload>;
+  onLoadScenario?: (scenarioId: string) => Promise<PatientIntakePayload>;
   onSubmit: (payload: PatientIntakePayload) => Promise<void>;
 }
 
@@ -48,13 +48,15 @@ export const PatientForm: React.FC<PatientFormProps> = ({
   const [scenarios, setScenarios] = useState<ScenarioOption[]>([]);
   const [selectedScenario, setSelectedScenario] = useState<string>('');
   const [imageRef, setImageRef] = useState<ImageReference | null>(null);
+  const demoEnabled = Boolean(onLoadScenario);
 
   useEffect(() => {
+    if (!demoEnabled) return;
     apiClient
       .listScenarios()
       .then((result) => setScenarios(result.scenarios))
       .catch(() => setScenarios([]));
-  }, []);
+  }, [demoEnabled]);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
 
@@ -80,7 +82,7 @@ export const PatientForm: React.FC<PatientFormProps> = ({
   };
 
   const handleLoadScenario = async (scenarioId: string) => {
-    if (!scenarioId) return;
+    if (!scenarioId || !onLoadScenario) return;
     setValidationError(null);
     setSelectedScenario(scenarioId);
     const sample = await onLoadScenario(scenarioId);
@@ -168,7 +170,7 @@ export const PatientForm: React.FC<PatientFormProps> = ({
             Patient & Encounter Context
           </h2>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <select
+            {demoEnabled && <select
               className="select"
               value={selectedScenario}
               onChange={(e) => void handleLoadScenario(e.target.value)}
@@ -182,7 +184,7 @@ export const PatientForm: React.FC<PatientFormProps> = ({
                   {scenario.label}
                 </option>
               ))}
-            </select>
+            </select>}
             <button type="button" className="btn btn-sm" onClick={handleClear}>
               <RotateCcw size={13} /> Clear Form
             </button>

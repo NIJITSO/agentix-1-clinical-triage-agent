@@ -365,6 +365,11 @@ async def test_verification_rejects_unsupported_statement(monkeypatch):
     assert any("Left leg swelling" in item for item in verdict_bad["unsupported"])
     assert any("explanation" in item for item in verdict_bad["unsupported"])
 
+    contradictory = {**good_report, "explanation": "No protocol references are available."}
+    verdict_conflict = verify_report(report=contradictory, state=state, require_structured_explanation=True)
+    assert not verdict_conflict["supported"]
+    assert any("explanation" in item for item in verdict_conflict["unsupported"])
+
 
 @pytest.mark.asyncio
 async def test_agent_chooses_imaging_when_an_image_is_attached(monkeypatch, tmp_path):

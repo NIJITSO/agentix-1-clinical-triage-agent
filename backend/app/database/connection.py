@@ -5,7 +5,7 @@ from typing import AsyncGenerator
 
 from sqlalchemy import Column, DateTime, ForeignKey, String, Text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Mapped, relationship
 
 from app.config import settings
 
@@ -29,6 +29,17 @@ class EncounterRecordORM(Base):
     human_decision_json = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    triage_completion: Mapped["TriageCompletionORM | None"] = relationship(lazy="raise")
+
+
+class TriageCompletionORM(Base):
+    """Queue disposition kept separately from the clinical encounter and report."""
+
+    __tablename__ = "triage_completions"
+
+    encounter_id = Column(String(64), ForeignKey("encounters.encounter_id"), primary_key=True)
+    completed_by = Column(String(64), nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=False)
 
 
 class AuditLogORM(Base):

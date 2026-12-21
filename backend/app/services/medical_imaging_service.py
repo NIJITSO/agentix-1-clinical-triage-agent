@@ -148,6 +148,7 @@ def _preprocess_dicom(
         "SeriesInstanceUID": str(getattr(ds, "SeriesInstanceUID", "")) or None,
         "SOPInstanceUID": str(getattr(ds, "SOPInstanceUID", "")) or None,
         "ViewPosition": str(getattr(ds, "ViewPosition", "")) or None,
+        "BodyPartExamined": str(getattr(ds, "BodyPartExamined", "")) or None,
         "PatientOrientation": [str(x) for x in getattr(ds, "PatientOrientation", [])] if hasattr(ds, "PatientOrientation") else None,
         "ImageOrientationPatient": [float(x) for x in getattr(ds, "ImageOrientationPatient", [])] if hasattr(ds, "ImageOrientationPatient") else None,
         "PhotometricInterpretation": str(getattr(ds, "PhotometricInterpretation", "")) or None,
@@ -290,6 +291,33 @@ def preprocess_medical_image(
     return _preprocess_standard_image(path, target_size=target_size, preserve_rgb=preserve_rgb)
 
 
+def chest_xray_input_issue(image: PreprocessedImageResult) -> str | None:
+    """Reject obvious non-radiographs or unsupported inputs before inference."""
+    metadata = image.dicom_metadata
+    if metadata:
+        modality = str(metadata.get("Modality") or "").strip().upper()
+        body_part = str(metadata.get("BodyPartExamined") or "").strip().upper()
+        view = str(metadata.get("ViewPosition") or "").strip().upper()
+        if modality not in {"CR", "DX"} or metadata.get("NumberOfFrames", 1) != 1:
+            return "Expected a single-frame CR or DX radiograph."
+        if body_part and body_part not in {"CHEST", "THORAX", "LUNG", "LUNGS"}:
+            return "DICOM metadata lists a body part other than the chest."
+        if view and view not in {"AP", "PA"}:
+            return "The chest X-ray model accepts frontal AP or PA views."
+
+    pixels = image.model_input if image.model_input is not None else image.tensor
+    if pixels.ndim != 2 or min(pixels.shape) < 64 or not np.isfinite(pixels).all():
+        return "Expected a usable grayscale radiograph of at least 64 × 64 pixels."
+    y = np.linspace(0, pixels.shape[0] - 1, 64, dtype=int)
+    x = np.linspace(0, pixels.shape[1] - 1, 64, dtype=int)
+    sample = pixels[np.ix_(y, x)]
+    # A flat field or row/column intensity ramp contains no usable image structure.
+    residual = sample - sample.mean(axis=0) - sample.mean(axis=1, keepdims=True) + sample.mean()
+    if float(sample.std()) < 0.02 or float(np.mean(np.abs(residual))) < 0.012:
+        return "The image has insufficient structural variation for chest X-ray screening."
+    return None
+
+
 class MedicalImagingModelRunner:
     """Lazy loader & honest inference runner for optional DenseNet-121 / CT / MRI / nnU-Net models."""
 
@@ -380,6 +408,19 @@ class MedicalImagingModelRunner:
                     device="cpu",
                     inference_status="unavailable",
                     fallback_reason="Optional imaging dependencies ('torch', 'torchxrayvision') are not installed.",
+                ),
+            )
+
+        issue = chest_xray_input_issue(preprocessed)
+        if issue:
+            return (
+                "preprocessing_only", [], None,
+                ModelExecutionStatus(
+                    model_identifier=checkpoint,
+                    model_configured=True,
+                    dependencies_installed=True,
+                    inference_status="unavailable",
+                    fallback_reason=issue,
                 ),
             )
 

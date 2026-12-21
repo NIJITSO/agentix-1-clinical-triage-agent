@@ -6,7 +6,7 @@ import { AgentExecutionTrace } from '../components/AgentExecutionTrace';
 import { AlertPanel } from '../components/AlertPanel';
 import { FollowUpQuestionCard } from '../components/FollowUpQuestionCard';
 import { RunProgressPanel } from '../components/RunProgressPanel';
-import { EmptyState } from '../components/ui/FeedbackStates';
+import { EmptyState, ErrorBanner } from '../components/ui/FeedbackStates';
 import { useLiveRun } from '../hooks/useLiveRun';
 import { SafetyStatusBadge, ValidationStatusBadge } from '../components/ui/StatusBadge';
 import type { EscalationAlert, FollowUpAnswerPayload, TriageEncounterResult } from '../types';
@@ -121,9 +121,9 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <SafetyStatusBadge status={encounter.safety_status} />
           <ValidationStatusBadge status={encounter.validation_status} />
-          {report && (
+          {report && !encounter.planner_error && (
             <button type="button" className="btn btn-primary" onClick={onOpenReport}>
-              Review Report & Validate <ArrowRight size={14} />
+              {encounter.triage_completion ? 'View Report' : 'Review Report & Validate'} <ArrowRight size={14} />
             </button>
           )}
         </div>
@@ -138,6 +138,15 @@ export const TriageResults: React.FC<TriageResultsProps> = ({
       />
 
       {/* 3. Agent Follow-Up Question */}
+      {encounter.planner_error && (
+        <section className="panel panel-body stack-sm" aria-label="LLM planner paused">
+          <ErrorBanner title="LLM planner paused" message={encounter.planner_error} />
+          <button type="button" className="btn" disabled={live.running} onClick={async () => {
+            const updated = await live.run((onEvent) => apiClient.retryPlannerStream(encounter.encounter_id, onEvent));
+            if (updated) onUpdated(updated);
+          }}>Retry LLM planner</button>
+        </section>
+      )}
       {encounter.pending_question && (
         <FollowUpQuestionCard
           question={encounter.pending_question}

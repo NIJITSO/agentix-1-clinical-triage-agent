@@ -29,6 +29,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 
 # The evaluation must be reproducible: no external LLM calls
 os.environ["AGENTIX_LLM_PROVIDER"] = "deterministic"
+os.environ["AGENTIX_REQUIRE_LLM_PLANNER"] = "false"
 os.environ.setdefault("AGENTIX_AGENT_MODE", "agent")
 
 from app.agents.triage_agent import EmergencyTriageAgent  # noqa: E402

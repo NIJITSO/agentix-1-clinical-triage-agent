@@ -1,6 +1,6 @@
 # Agentix_1 — Business Intelligence, User Guide & Use Cases
 
-> **Scope note (current):** the agent asks follow-up questions, and every decision is visible in the app. Chest X-ray support (`TOOL_03`) runs real model weights when an image is attached and no urgent escalation fired. PACS, device ingestion, CT/MRI models and an external ML risk model are **future work** and are not part of the demo. The agent runs offline with a free local model: `Qwen/Qwen2.5-0.5B-Instruct` over MCP on the GPU. No API key is needed. See [Local LLM Setup](LOCAL_LLM_SETUP.md) and [Future Work](FUTURE_WORK.md). Nothing here is clinically validated or production ready.
+> **Portfolio scope:** Qwen3 1.7B selects steps through local Ollama, and each choice is visible in the app. Experimental chest X-ray inference uses optional weights. PACS, device ingestion, CT/MRI models, and an external ML risk model remain future work. See [Local LLM Setup](LOCAL_LLM_SETUP.md) and [Future Work](FUTURE_WORK.md). This is a clinical decision-support prototype.
 
 [← Back to Main README](../README.md) | [Tools Reference (`TOOL_01`–`TOOL_08`)](TOOLS_REFERENCE.md) | [Production Roadmap →](PRODUCTION_ROADMAP.md)
 
@@ -92,6 +92,7 @@ Start the backend (`http://127.0.0.1:8000`) and frontend (`http://localhost:5173
 ### Step 4 — **Dashboard** (`frontend/src/pages/Dashboard.tsx`)
 - The triage queue shows urgent encounters first, then elevated attention, then routine. Within each level, earlier arrivals come first. The queue shows up to 50 encounters and updates after a reassessment from this workstation. Use **Refresh** to check for changes made elsewhere.
 - Select **Inspect** to open an encounter's trace and report. Its system-assessed safety status determines queue position. Report validation and alert acknowledgment are shown separately.
+- After recording a review decision, use **Complete Triage** on the report to remove the handled encounter from the active queue. Use **Patient History** in Overview to find the encounter again by patient ID and reopen its report. The completion records the clinician and time. Alert acknowledgment remains available separately.
 
 #### Three-patient queue demo
 

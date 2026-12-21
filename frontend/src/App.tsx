@@ -8,7 +8,7 @@ import { ModelStack } from './pages/ModelStack';
 import { PatientIntake } from './pages/PatientIntake';
 import { SystemActivity } from './pages/SystemActivity';
 import { TriageResults } from './pages/TriageResults';
-import type { EscalationAlert, HealthStatus, TriageEncounterResult } from './types';
+import type { EscalationAlert, HealthStatus, TriageCompletion, TriageEncounterResult } from './types';
 
 export const App: React.FC = () => {
   const [activeRoute, setActiveRoute] = useState<NavRoute>('intake');
@@ -26,13 +26,14 @@ export const App: React.FC = () => {
     setLoading(true);
     setSyncError(null);
     try {
-      const [healthRes, encRes, alertRes] = await Promise.all([
-        apiClient.getHealth(),
+      const [, encRes, alertRes] = await Promise.all([
+        apiClient.getHealth().then((result) => {
+          if (requestId === latestSync.current) setHealth(result);
+        }),
         apiClient.listEncounters(),
         apiClient.getAlerts(),
       ]);
       if (requestId !== latestSync.current) return;
-      setHealth(healthRes);
       setEncounters(encRes.encounters);
       setAlerts(alertRes.alerts);
     } catch (err) {
@@ -54,14 +55,18 @@ export const App: React.FC = () => {
     void syncWorkstationData();
   };
 
+  const handleOpenEncounter = async (encounterId: string) => {
+    setSelectedEncounter(await apiClient.getEncounter(encounterId));
+    setActiveRoute('results');
+  };
+
   const handleSelectEncounter = async (encounter: TriageEncounterResult) => {
     try {
-      const full = await apiClient.getEncounter(encounter.encounter_id);
-      setSelectedEncounter(full);
+      await handleOpenEncounter(encounter.encounter_id);
     } catch {
       setSelectedEncounter(encounter);
+      setActiveRoute('results');
     }
-    setActiveRoute('results');
   };
 
   const handleEncounterUpdated = (updated: TriageEncounterResult) => {
@@ -75,6 +80,14 @@ export const App: React.FC = () => {
       ...current.filter((alert) => alert.audit_reference !== updated.audit_reference),
       updated,
     ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)));
+  };
+
+  const handleTriageCompleted = (completion: TriageCompletion) => {
+    setSelectedEncounter((current) => current?.encounter_id === completion.encounter_id
+      ? { ...current, triage_completion: completion }
+      : current);
+    setEncounters((current) => current.filter((encounter) => encounter.encounter_id !== completion.encounter_id));
+    void syncWorkstationData();
   };
 
   const activeEncounter = selectedEncounter && {
@@ -121,11 +134,14 @@ export const App: React.FC = () => {
               onRefresh={() => void syncWorkstationData()}
               onAlertUpdated={handleAlertUpdated}
               onSelectEncounter={(enc) => void handleSelectEncounter(enc)}
+              onOpenEncounter={handleOpenEncounter}
               onStartIntake={() => setActiveRoute('intake')}
             />
           )}
 
-          {activeRoute === 'intake' && <PatientIntake onComplete={handleIntakeComplete} />}
+          {activeRoute === 'intake' && (
+            <PatientIntake plannerMode={health?.llm_mode} demoEnabled={health?.demo_enabled === true} onComplete={handleIntakeComplete} />
+          )}
 
           {activeRoute === 'results' && (
             <TriageResults
@@ -140,6 +156,7 @@ export const App: React.FC = () => {
           {activeRoute === 'report' && (
             <ClinicalReport
               encounter={activeEncounter}
+              onCompleted={handleTriageCompleted}
               onAlertUpdated={handleAlertUpdated}
               onUpdated={handleEncounterUpdated}
               onGoToIntake={() => setActiveRoute('intake')}

@@ -74,7 +74,7 @@ async def run_patient_record_manager(input_data: PatientRecordInput) -> dict[str
         record = await repo.upsert_encounter(
             encounter_id=input_data.encounter_id,
             patient_id=input_data.patient_id,
-            intake_data=payload.get("intake_data", {}),
+            intake_data=payload.get("intake_data"),
             report_data=payload.get("report_data"),
             tool_trace=payload.get("tool_trace"),
             safety_status=payload.get("safety_status", "routine"),

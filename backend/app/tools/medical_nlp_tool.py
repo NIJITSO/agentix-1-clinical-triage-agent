@@ -90,7 +90,7 @@ def _extract_rule_based(
 
     symptoms = list(
         dict.fromkeys(
-            e.canonical_term
+            e.preferred_display or e.canonical_term
             for e in entities
             if e.entity_type == "SYMPTOM"
             and not e.negated
@@ -254,6 +254,7 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
         return baseline
 
     merged_entities: list[NormalizedClinicalEntity] = list(baseline.normalized_entities)
+    current_narrative = " ".join((input_data.patient_description or "", input_data.clinical_notes or "")).casefold()
     existing_keys = {(e.canonical_term.lower(), e.entity_type, e.negated) for e in merged_entities}
     negated_or_past_terms = {
         e.canonical_term.lower()
@@ -294,9 +295,17 @@ async def run_medical_nlp_extractor(input_data: MedicalNLPInput) -> NLPExtractio
                     model_disagreement = True
                 continue
 
+            key = (canon_lower, norm.entity_type, norm.negated)
+            if not negated and entity_type == "SYMPTOM" and key in existing_keys:
+                # Keep the source wording already established for this concept.
+                continue
+            if not negated and entity_type == "SYMPTOM" and not re.search(
+                rf"(?<!\w){re.escape(raw_item.strip().casefold())}(?!\w)", current_narrative
+            ):
+                model_disagreement = True
+                continue
             if norm.canonical_term not in result:
                 result.append(norm.canonical_term)
-            key = (canon_lower, norm.entity_type, norm.negated)
             if key not in existing_keys:
                 existing_keys.add(key)
                 merged_entities.append(norm)

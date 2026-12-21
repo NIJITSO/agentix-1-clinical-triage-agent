@@ -15,6 +15,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Literal
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -30,6 +31,8 @@ from app.agents.agent_prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from app.agents.agent_state import TriageState
 from app.agents.progress import emit_progress, wrap_node
 from app.config import settings
+from app.database.connection import AsyncSessionLocal
+from app.database.repositories import EncounterRepository
 from app.models.clinical_report import ClinicalTriageReport
 from app.models.triage import (
     EscalationOutput,
@@ -45,8 +48,8 @@ from app.models.triage import (
 from app.safety.audit import audit_sink
 from app.safety.clinical_guardrails import evaluate_clinical_guardrails
 from app.safety.data_validation import detect_clinical_contradictions
-from app.safety.report_verifier import verify_report
-from app.services.llm_service import llm_service
+from app.safety.report_verifier import pending_review_sources, verify_report
+from app.services.llm_service import PlannerUnavailable, llm_service
 from app.services.tool_gateway import tool_gateway
 from app.tools.escalation_tool import EscalationInput, run_clinical_escalation
 from app.tools.medical_image_tool import MedicalImageInput, run_medical_image_analyzer
@@ -303,6 +306,8 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
     options = build_agent_options(state, observations)
 
     if iteration > state.get("max_iterations", 12):
+        if settings.require_llm_planner:
+            return {"next_action": "planner_pause", "planner_error": "The agent reached its step limit. Review this case directly."}
         return {
             "next_action": "report",
             "iteration_count": iteration,
@@ -321,21 +326,40 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
             "execution_plan": [f"step {iteration}: max iterations reached -> generate report"],
         }
 
+    planner_started = perf_counter()
     if state.get("agent_mode") == "baseline":
         step = _baseline_step(options)
     else:
         emit_progress(
-            "Ask the local language model to choose the next step. This can take a few seconds.",
+            "Choosing the next step with the configured planner.",
             status="running",
             node="orchestrator_node",
             event_type="thinking",
         )
-        step = await llm_service.decide_next_step(
-            system_prompt=ORCHESTRATOR_SYSTEM_PROMPT,
-            observations=observations,
-            options=options,
-        )
+        try:
+            step = await llm_service.decide_next_step(
+                system_prompt=ORCHESTRATOR_SYSTEM_PROMPT,
+                observations=observations,
+                options=options,
+            )
+        except PlannerUnavailable as exc:
+            return {
+                "next_action": "planner_pause",
+                "planner_error": str(exc),
+                "observations": observations,
+                "decision_trace": [{
+                    "step": iteration,
+                    "stage": "orchestrator",
+                    "mode": "planner_unavailable",
+                    "planner_duration_ms": round((perf_counter() - planner_started) * 1000),
+                    "observed": observations,
+                    "considered": options["actions"],
+                    "chose": "paused",
+                    "rationale": str(exc),
+                }],
+            }
 
+    planner_duration_ms = round((perf_counter() - planner_started) * 1000)
     # A report must never come before the narrative is structured. The red-flag
     # rules read the extracted symptoms, so a skipped NLP step can hide an alert.
     has_narrative = bool(
@@ -344,7 +368,8 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
         or (state.get("raw_medical_history") or "").strip()
     )
     if (
-        step["action"] == "generate_report"
+        not settings.require_llm_planner
+        and step["action"] == "generate_report"
         and has_narrative
         and state.get("extracted_nlp") is None
         and "medical_nlp_extractor" in (options.get("tools") or [])
@@ -365,7 +390,8 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
     # vitals or writes the report. Safety has already run, so an urgent
     # escalation still defers imaging. Missing vital signs never block it.
     if (
-        state.get("image_references")
+        not settings.require_llm_planner
+        and state.get("image_references")
         and state.get("image_analysis") is None
         and settings.enable_optional_imaging_tool
         and not state.get("escalation_triggered", False)
@@ -390,7 +416,7 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
         next_action = "ask_follow_up"
         chose = f"ask_question: {(step.get('question') or {}).get('id')}"
     elif action == "repeat_search":
-        next_action = "rag"
+        next_action = "medical_knowledge_retrieval"
         chose = "repeat_search"
     else:
         next_action = "report"
@@ -398,6 +424,7 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
 
     updates: dict[str, Any] = {
         "next_action": next_action,
+        "planner_error": None,
         "iteration_count": iteration,
         "observations": observations,
         "decision_trace": [
@@ -405,9 +432,12 @@ async def orchestrator_node(state: TriageState) -> dict[str, Any]:
                 "step": iteration,
                 "stage": "orchestrator",
                 "mode": step.get("mode", "unknown"),
+                "model": step.get("model"),
+                "planner_duration_ms": planner_duration_ms,
                 "observed": {
                     "symptoms": observations.get("symptoms"),
                     "available_measurements": observations.get("available_measurements"),
+                    "vital_analysis_status": observations.get("vital_analysis_status"),
                     "missing_measurements": observations.get("missing_measurements"),
                     "abnormal_observations": observations.get("abnormal_observations"),
                     "contradictions": observations.get("contradictions"),
@@ -929,7 +959,7 @@ async def follow_up_question_node(state: TriageState) -> dict[str, Any]:
         "timestamp": _utc_now().isoformat(),
     }
 
-    audit_sink.record(
+    audit_event = audit_sink.record(
         encounter_id=state["encounter_id"],
         patient_id=state["patient_id"],
         actor_id=record["answered_by"],
@@ -937,6 +967,8 @@ async def follow_up_question_node(state: TriageState) -> dict[str, Any]:
         event_type="AGENT_FOLLOW_UP_ANSWERED" if not skip else "AGENT_FOLLOW_UP_SKIPPED",
         details={"question_id": record["id"], "parsed_vital_signs": parsed},
     )
+    async with AsyncSessionLocal() as session:
+        await EncounterRepository(session).write_audit_log(audit_event)
 
     return {
         "raw_vital_signs": updated_vitals,
@@ -959,6 +991,8 @@ async def report_node(state: TriageState) -> dict[str, Any]:
     """Execute TOOL_07 Triage Report Generator."""
     started = _utc_now()
     protocols = (state.get("retrieved_protocols") or {}).get("protocol_references", [])
+    pending_ids, _ = pending_review_sources(state)
+    protocols = [reference for reference in protocols if reference.partition(":")[0].strip() not in pending_ids]
 
     unsupported = list((state.get("verification") or {}).get("unsupported") or [])
     retry = bool(unsupported)
@@ -969,7 +1003,7 @@ async def report_node(state: TriageState) -> dict[str, Any]:
     missing_info = [item for item in missing_info if item not in unsupported]
 
     emit_progress(
-        "Write the report with the local language model. A failed check can send it back once.",
+        "Assemble the report from the selected tools' structured findings.",
         status="running",
         node="report_node",
         event_type="thinking",
@@ -1033,7 +1067,7 @@ async def report_node(state: TriageState) -> dict[str, Any]:
 async def verify_node(state: TriageState) -> dict[str, Any]:
     """Check every report statement against input, tool results and protocols."""
     attempts = int(state.get("verification_attempts", 0) or 0) + 1
-    verdict = verify_report(report=state.get("triage_report") or {}, state=state)
+    verdict = verify_report(report=state.get("triage_report") or {}, state=state, require_structured_explanation=True)
     verdict["attempt"] = attempts
     emit_progress(
         f"Checked {verdict['claims_checked']} statement(s): "
@@ -1078,7 +1112,7 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
     )
 
     action = decision.get("action")
-    audit_sink.record(
+    audit_event = audit_sink.record(
         encounter_id=state["encounter_id"],
         patient_id=state["patient_id"],
         actor_id=decision.get("reviewer_id", "unknown_clinician"),
@@ -1086,6 +1120,8 @@ async def human_validation_node(state: TriageState) -> dict[str, Any]:
         event_type=f"HUMAN_VALIDATION_{str(action).upper()}",
         details=decision,
     )
+    async with AsyncSessionLocal() as session:
+        await EncounterRepository(session).write_audit_log(audit_event)
 
     if action == "Request_additional_information":
         updated_vitals = dict(state.get("raw_vital_signs") or {})
@@ -1151,13 +1187,6 @@ async def documentation_node(state: TriageState) -> dict[str, Any]:
                 actor_id=decision.get("reviewer_id", "EmergencyTriageAgent"),
                 actor_role=decision.get("reviewer_role", "emergency_physician"),
                 payload={
-                    "intake_data": {
-                        "patient_id": state["patient_id"],
-                        "age": state.get("age"),
-                        "sex": state.get("sex"),
-                        "reported_symptoms": state.get("reported_symptoms"),
-                        "raw_vital_signs": state.get("raw_vital_signs"),
-                    },
                     "report_data": state.get("triage_report"),
                     "tool_trace": trace_serialized,
                     "safety_status": state.get("safety_status", SafetyStatus.ROUTINE).value,
@@ -1218,8 +1247,14 @@ def route_from_orchestrator(state: TriageState) -> str:
         "ask_follow_up": "follow_up_question_node",
         "report": "report_node",
         "triage_report_generator": "report_node",
+        "planner_pause": "planner_pause_node",
     }
     return mapping.get(state.get("next_action") or "", "report_node")
+
+
+async def planner_pause_node(state: TriageState) -> dict[str, Any]:
+    interrupt({"planner_error": state["planner_error"]})
+    return {"planner_error": None}
 
 
 def route_from_verify(state: TriageState) -> Literal["report_node", "human_validation_node"]:
@@ -1255,6 +1290,7 @@ def build_triage_graph(checkpointer: Any = None):
         ("intake_node", intake_node),
         ("safety_gate_node", safety_gate_node),
         ("orchestrator_node", orchestrator_node),
+        ("planner_pause_node", planner_pause_node),
         ("nlp_node", nlp_node),
         ("rag_node", rag_node),
         ("risk_node", risk_node),
@@ -1285,8 +1321,10 @@ def build_triage_graph(checkpointer: Any = None):
             "image_node": "image_node",
             "follow_up_question_node": "follow_up_question_node",
             "report_node": "report_node",
+            "planner_pause_node": "planner_pause_node",
         },
     )
+    graph.add_edge("planner_pause_node", "orchestrator_node")
 
     # Every analytical tool returns to the mandatory deterministic safety step
     for tool_node in ("nlp_node", "rag_node", "risk_node", "image_node"):

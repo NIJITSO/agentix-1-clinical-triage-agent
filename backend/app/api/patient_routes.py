@@ -7,12 +7,19 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database.connection import get_db_session
 from app.database.repositories import EncounterRepository
+from app.models.triage import TriageCompletion
 from app.safety.audit import audit_sink
 from app.safety.auth import ClinicianIdentity, require_clinician
 
 router = APIRouter(prefix="/api/patients", tags=["Patients"])
+
+
+def require_demo() -> None:
+    if not settings.demo_enabled:
+        raise HTTPException(status_code=404, detail="Synthetic scenarios are disabled.")
 
 
 @router.get("/{patient_id}/history")
@@ -43,13 +50,17 @@ async def get_patient_history(
                 "report": json.loads(rec.report_json) if rec.report_json else None,
                 "created_at": rec.created_at.isoformat(),
                 "updated_at": rec.updated_at.isoformat(),
+                "triage_completion": (
+                    TriageCompletion.model_validate(rec.triage_completion).model_dump(mode="json")
+                    if rec.triage_completion else None
+                ),
             }
             for rec in records
         ],
     }
 
 
-@router.get("/sample/p001")
+@router.get("/sample/p001", dependencies=[Depends(require_demo)])
 async def get_sample_p001_scenario() -> dict:
     """Return the synthetic P001 emergency scenario payload for demonstration."""
     return {
@@ -175,13 +186,13 @@ def _find_entry(scenario_id: str) -> tuple[dict[str, Any], str]:
     raise KeyError(scenario_id)
 
 
-@router.get("/scenarios")
+@router.get("/scenarios", dependencies=[Depends(require_demo)])
 async def list_scenarios() -> dict:
     """List the pre-defined synthetic test scenarios available for intake."""
     return {"scenarios": _scenario_descriptors()}
 
 
-@router.get("/scenarios/{scenario_id}")
+@router.get("/scenarios/{scenario_id}", dependencies=[Depends(require_demo)])
 async def get_scenario(scenario_id: str) -> dict:
     """Return one pre-defined scenario as a ready-to-run intake payload."""
     try:

@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.services import llm_service as llm_module
-from app.services.llm_service import LLMReasoningService
+from app.services.llm_service import LLMReasoningService, PlannerUnavailable
 
 OBSERVATIONS = {
     "symptoms": ["Fever"],
@@ -36,7 +36,8 @@ class _FakeResponse:
         return None
 
     def json(self) -> dict:
-        return {"message": {"role": "assistant", "content": self._content}}
+        message = {"role": "assistant", "content": self._content}
+        return {"message": message, "choices": [{"message": message}]}
 
 
 class _FakeClient:
@@ -55,7 +56,7 @@ class _FakeClient:
         return None
 
     async def post(self, url, json=None, **kwargs):  # noqa: A002 - matches httpx
-        type(self).calls.append({"url": url, "body": json})
+        type(self).calls.append({"url": url, "body": json, "headers": kwargs.get("headers")})
         content = type(self).replies.pop(0) if type(self).replies else ""
         return _FakeResponse(content)
 
@@ -118,3 +119,54 @@ def test_ollama_bad_action_falls_back_to_rule_based(fake_ollama):
     )
     assert step["mode"] == "deterministic_agent"
     assert step["action"] in OPTIONS["actions"]
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai"])
+def test_required_planner_executes_the_exact_model_choice(fake_ollama, monkeypatch, provider):
+    monkeypatch.setattr(llm_module.settings, "require_llm_planner", True)
+    monkeypatch.setattr(llm_module.settings, "openai_api_key", "test-key")
+    service = _service()
+    service.provider = provider
+    fake_ollama.replies = [json.dumps({
+        "choice": "question:temp_missing_with_fever", "query": None, "rationale": "Blood pressure is missing.",
+    })]
+    step = asyncio.run(service.decide_next_step(system_prompt="sys", observations=OBSERVATIONS, options=OPTIONS))
+    assert step["mode"] == provider
+    assert step["model"] == "test-model"
+    assert step["question"]["id"] == "temp_missing_with_fever"
+    assert step["rationale"] == OPTIONS["questions"][0]["reason"]
+    call, = fake_ollama.calls
+    if provider == "openai":
+        assert call["headers"] == {"Authorization": "Bearer test-key"}
+        schema = call["body"]["response_format"]["json_schema"]["schema"]
+    else:
+        assert call["body"]["think"] is False
+        schema = call["body"]["format"]
+    assert "rationale" not in schema["properties"]
+    assert schema["properties"]["choice"]["enum"] == [
+        "question:temp_missing_with_fever", "tool:medical_knowledge_retrieval", "generate_report",
+    ]
+
+
+def test_required_planner_rejects_a_choice_outside_its_menu(fake_ollama, monkeypatch):
+    monkeypatch.setattr(llm_module.settings, "require_llm_planner", True)
+    fake_ollama.replies = [json.dumps({"choice": "tool:order_ct_scan"})]
+    with pytest.raises(PlannerUnavailable):
+        asyncio.run(_service().decide_next_step(system_prompt="sys", observations=OBSERVATIONS, options=OPTIONS))
+
+
+def test_required_planner_keeps_valid_choice_but_discards_invented_missing_vital(fake_ollama, monkeypatch):
+    monkeypatch.setattr(llm_module.settings, "require_llm_planner", True)
+    fake_ollama.replies = [json.dumps({
+        "choice": "tool:medical_knowledge_retrieval",
+        "query": None,
+        "rationale": "The blood pressure and respiratory rate are missing.",
+    })]
+    observations = {
+        "available_measurements": {"Blood pressure (systolic)": 115, "Respiratory rate": 14},
+        "missing_measurements": [],
+        "vital_analysis_status": "completed",
+    }
+    step = asyncio.run(_service().decide_next_step(system_prompt="sys", observations=observations, options=OPTIONS))
+    assert step["tool"] == "medical_knowledge_retrieval"
+    assert step["rationale"] == "Retrieve protocols for the documented findings."
